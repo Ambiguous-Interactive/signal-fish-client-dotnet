@@ -141,6 +141,7 @@ namespace SignalFish.Client.Protocol
             bool idSeen = false;
             bool authoritySeen = false;
             bool readySeen = false;
+            bool connectedAtSeen = false;
             bool epochSeen = false;
             bool seqSeen = false;
 
@@ -188,10 +189,17 @@ namespace SignalFish.Client.Protocol
                 }
                 else if (scanner.KeyIs(keyRaw, "connected_at"))
                 {
-                    if (
-                        connectedAt is not null
-                        || !scanner.TryReadString(valueRaw, out connectedAt)
-                    )
+                    if (connectedAtSeen)
+                    {
+                        return false;
+                    }
+
+                    connectedAtSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        connectedAt = null;
+                    }
+                    else if (!scanner.TryReadString(valueRaw, out connectedAt))
                     {
                         return false;
                     }
@@ -461,6 +469,7 @@ namespace SignalFish.Client.Protocol
             string? name = null;
             string? connectedAt = null;
             bool idSeen = false;
+            bool connectedAtSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -488,10 +497,17 @@ namespace SignalFish.Client.Protocol
                 }
                 else if (scanner.KeyIs(keyRaw, "connected_at"))
                 {
-                    if (
-                        connectedAt is not null
-                        || !scanner.TryReadString(valueRaw, out connectedAt)
-                    )
+                    if (connectedAtSeen)
+                    {
+                        return false;
+                    }
+
+                    connectedAtSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        connectedAt = null;
+                    }
+                    else if (!scanner.TryReadString(valueRaw, out connectedAt))
                     {
                         return false;
                     }

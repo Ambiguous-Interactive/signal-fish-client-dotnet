@@ -350,6 +350,78 @@ namespace SignalFish.Client.Tests
         }
 
         [Test]
+        public void PlayerInfoWithExplicitNullConnectedAtDecodesOnTheV2Path()
+        {
+            bool decoded = PlayerJoinedMessage.TryDecode(
+                Bytes(
+                    "{\"player\": {\"id\": "
+                        + "\"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"name\": \"alice\", \"is_authority\": true, "
+                        + "\"is_ready\": false, \"connected_at\": null}}"
+                ),
+                out PlayerJoinedMessage message
+            );
+            Assert.That(decoded, Is.True);
+            Assert.That(message.Player.ConnectedAt, Is.Null);
+        }
+
+        [Test]
+        public void PlayerInfoWithExplicitNullConnectedAtDecodesOnTheV3Path()
+        {
+            bool decoded = RoomJoinedMessage.TryDecode(
+                Bytes(
+                    "{\"player_id\": \"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"room_id\": \"11111111-1111-1111-1111-111111111111\", "
+                        + "\"room_code\": \"ABC123\", \"game_name\": \"my-game\", "
+                        + "\"max_players\": 8, \"supports_authority\": true, "
+                        + "\"current_players\": [{\"id\": "
+                        + "\"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"name\": \"alice\", \"is_authority\": true, "
+                        + "\"is_ready\": false, \"connected_at\": null, "
+                        + "\"epoch\": 1, \"seq\": 0}], "
+                        + "\"is_authority\": true, \"lobby_state\": \"waiting\", "
+                        + "\"ready_players\": [], \"relay_type\": \"matchbox\", "
+                        + "\"current_spectators\": [], "
+                        + "\"reconnection_token\": \"tok-123\"}"
+                ),
+                out RoomJoinedMessage message
+            );
+            Assert.That(decoded, Is.True);
+            Assert.That(message.Snapshot.CurrentPlayers, Has.Count.EqualTo(1));
+            Assert.That(message.Snapshot.CurrentPlayers![0].ConnectedAt, Is.Null);
+        }
+
+        [Test]
+        public void SpectatorInfoWithExplicitNullConnectedAtTreatsItAsAbsent()
+        {
+            bool decoded = SpectatorInfo.TryDecode(
+                Bytes(
+                    "{\"id\": \"00000000-0000-0000-0000-00000000000c\", "
+                        + "\"name\": \"Observer\", \"connected_at\": null}"
+                ),
+                out SpectatorInfo spectator
+            );
+            Assert.That(decoded, Is.True);
+            Assert.That(spectator.Name, Is.EqualTo("Observer"));
+            Assert.That(spectator.ConnectedAt, Is.Null);
+        }
+
+        [Test]
+        public void IncomingGameDataWithExplicitNullSeqAndEpochTreatsThemAsAbsent()
+        {
+            bool decoded = IncomingGameData.TryDecode(
+                Bytes(
+                    "{\"from_player\": \"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"data\": {\"x\": 1}, \"seq\": null, \"epoch\": null}"
+                ),
+                out IncomingGameData message
+            );
+            Assert.That(decoded, Is.True);
+            Assert.That(message.Seq, Is.Null);
+            Assert.That(message.Epoch, Is.Null);
+        }
+
+        [Test]
         public void PlayerLeftWithExplicitNullEpochAndFinalSeqTreatsThemAsAbsent()
         {
             bool decoded = PlayerLeftMessage.TryDecode(
@@ -444,6 +516,51 @@ namespace SignalFish.Client.Tests
             );
             Assert.That(decoded, Is.False);
             Assert.That(player, Is.EqualTo(default(PlayerInfo)));
+        }
+
+        [Test]
+        public void PlayerInfoWithRepeatedConnectedAtKeyRejectsDecode()
+        {
+            bool decoded = PlayerInfo.TryDecode(
+                Bytes(
+                    "{\"id\": \"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"name\": \"alice\", \"is_authority\": true, "
+                        + "\"is_ready\": false, \"connected_at\": null, "
+                        + "\"connected_at\": \"2026-09-20T12:00:00Z\"}"
+                ),
+                out PlayerInfo player
+            );
+            Assert.That(decoded, Is.False);
+            Assert.That(player, Is.EqualTo(default(PlayerInfo)));
+        }
+
+        [Test]
+        public void SpectatorInfoWithRepeatedConnectedAtKeyRejectsDecode()
+        {
+            bool decoded = SpectatorInfo.TryDecode(
+                Bytes(
+                    "{\"id\": \"00000000-0000-0000-0000-00000000000c\", "
+                        + "\"name\": \"Observer\", \"connected_at\": null, "
+                        + "\"connected_at\": \"2026-09-20T12:00:00Z\"}"
+                ),
+                out SpectatorInfo spectator
+            );
+            Assert.That(decoded, Is.False);
+            Assert.That(spectator, Is.EqualTo(default(SpectatorInfo)));
+        }
+
+        [Test]
+        public void IncomingGameDataWithRepeatedSeqKeyRejectsDecode()
+        {
+            bool decoded = IncomingGameData.TryDecode(
+                Bytes(
+                    "{\"from_player\": \"00000000-0000-0000-0000-00000000000a\", "
+                        + "\"data\": {\"x\": 1}, \"seq\": null, \"seq\": 1}"
+                ),
+                out IncomingGameData message
+            );
+            Assert.That(decoded, Is.False);
+            Assert.That(message, Is.EqualTo(default(IncomingGameData)));
         }
 
         [Test]

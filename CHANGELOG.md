@@ -47,6 +47,10 @@ changes (CI, tests, tooling, docs) are not listed.
   notice, and a repeated notice refuses per the violation policy
   instead of passing silently. Sessions against a conforming server
   behave as before (one notice, JSON fallback, connection stays open).
+- Optional protocol fields now accept an explicit JSON `null` as absent:
+  `PlayerInfo.ConnectedAt`, `SpectatorInfo.ConnectedAt`, and
+  `IncomingGameData.Seq`/`Epoch` no longer fail the whole frame when a
+  re-serializing middlebox emits `null` instead of omitting them.
 - Wire shapes the server may legally omit no longer fail decode.
   `GoingAway` without the optional `retry_after_secs` hint (the default
   graceful-drain shape) surfaced as a protocol violation and hid the

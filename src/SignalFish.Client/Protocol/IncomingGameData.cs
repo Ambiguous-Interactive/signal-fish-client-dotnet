@@ -191,8 +191,8 @@ namespace SignalFish.Client.Protocol
             bool epochSeen = false;
             GameDataClass classification = GameDataClass.Reliable;
             uint key = 0;
-            ulong seq = 0;
-            uint epoch = 0;
+            ulong? seq = null;
+            uint? epoch = null;
 
             while (state == JsonMemberState.Member)
             {
@@ -245,21 +245,45 @@ namespace SignalFish.Client.Protocol
                 }
                 else if (scanner.KeyIs(keyRaw, "seq"))
                 {
-                    if (seqSeen || !scanner.TryReadUInt64(valueRaw, out seq))
+                    if (seqSeen)
                     {
                         return false;
                     }
 
                     seqSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        seq = null;
+                    }
+                    else if (!scanner.TryReadUInt64(valueRaw, out ulong seqValue))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        seq = seqValue;
+                    }
                 }
                 else if (scanner.KeyIs(keyRaw, "epoch"))
                 {
-                    if (epochSeen || !scanner.TryReadUInt32(valueRaw, out epoch))
+                    if (epochSeen)
                     {
                         return false;
                     }
 
                     epochSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        epoch = null;
+                    }
+                    else if (!scanner.TryReadUInt32(valueRaw, out uint epochValue))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        epoch = epochValue;
+                    }
                 }
 
                 state = scanner.EndMember();
@@ -277,8 +301,8 @@ namespace SignalFish.Client.Protocol
                 classSeen,
                 key,
                 keySeen,
-                seqSeen ? seq : null,
-                epochSeen ? epoch : null
+                seq,
+                epoch
             );
             return true;
         }
