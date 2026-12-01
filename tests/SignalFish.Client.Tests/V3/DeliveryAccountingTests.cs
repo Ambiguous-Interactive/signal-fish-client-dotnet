@@ -223,6 +223,26 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void DeliveryInsideAnExplainedRangeIsRejectedBeforeTheRangeIsConsumed()
+        {
+            Guid sender = Id(25);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(Report(state, CountersWithSuperseded(2), Gap(sender, 1, 2)), Is.True);
+
+            AssertRefused(
+                state.RecordGameData(sender, 2UL, 1U, null, null, out _, out string? diagnostic),
+                diagnostic,
+                "the delivered sequence is inside the range that would explain its prefix"
+            );
+            Assert.That(
+                Stamp(state, sender, 3),
+                Is.True,
+                "the rejected frame must leave the range for the valid successor"
+            );
+        }
+
+        [Test]
         public void SplitReportsRejectCoveredDeliveriesAtEveryRangePosition()
         {
             Guid sender = Id(22);
