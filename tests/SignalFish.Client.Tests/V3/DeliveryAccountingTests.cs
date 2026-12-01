@@ -194,6 +194,128 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void CoveredDeliveryAfterAnExplainedPrefixIsRejectedAndRecoversExactly()
+        {
+            Guid sender = Id(21);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(
+                Report(state, CountersWithSuperseded(2), Gap(sender, 1, 1), Gap(sender, 2, 2)),
+                Is.True
+            );
+
+            AssertRefused(
+                state.RecordGameData(sender, 2UL, 1U, null, null, out _, out string? diagnostic),
+                diagnostic,
+                "a delivered sequence covered by a retained range must be rejected"
+            );
+            Assert.That(diagnostic, Does.Contain("includes delivered seq 2"));
+            AssertRefused(
+                state.RecordGameData(sender, 2UL, 1U, null, null, out _, out string? repeated),
+                repeated,
+                "rejection must leave the covered range retained"
+            );
+            Assert.That(
+                Stamp(state, sender, 3),
+                Is.True,
+                "the valid successor must consume both exact ranges"
+            );
+        }
+
+        [Test]
+        public void SplitReportsRejectCoveredDeliveriesAtEveryRangePosition()
+        {
+            Guid sender = Id(22);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(Stamp(state, sender, 1), Is.True);
+            Assert.That(Report(state, CountersWithSuperseded(1), Gap(sender, 2, 2)), Is.True);
+            Assert.That(Report(state, CountersWithSuperseded(4), Gap(sender, 3, 5)), Is.True);
+
+            ulong[] covered = { 3, 4, 5 };
+            for (int i = 0; i < covered.Length; i++)
+            {
+                AssertRefused(
+                    state.RecordGameData(
+                        sender,
+                        covered[i],
+                        1U,
+                        null,
+                        null,
+                        out _,
+                        out string? diagnostic
+                    ),
+                    diagnostic,
+                    "split reports must not excuse covered seq "
+                        + covered[i].ToString(CultureInfo.InvariantCulture)
+                );
+            }
+
+            Assert.That(
+                Stamp(state, sender, 6),
+                Is.True,
+                "valid recovery must consume both split ranges"
+            );
+        }
+
+        [Test]
+        public void AnnouncedEpochRejectsDeliveryCoveredByItsRetainedRanges()
+        {
+            Guid sender = Id(23);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(state.NotePlayerReconnected(sender, 2U, out _), Is.True);
+            Assert.That(
+                Report(
+                    state,
+                    CountersWithSuperseded(4),
+                    GapAtEpoch(sender, 2U, 1, 1),
+                    GapAtEpoch(sender, 2U, 2, 4)
+                ),
+                Is.True
+            );
+
+            AssertRefused(
+                state.RecordGameData(sender, 2UL, 2U, null, null, out _, out string? diagnostic),
+                diagnostic,
+                "an announced epoch must reject a covered delivery"
+            );
+            Assert.That(diagnostic, Does.Contain("includes delivered seq 2"));
+            Assert.That(
+                StampEpoch(state, sender, 2U, 5, out GameDataDisposition disposition),
+                Is.True,
+                "the valid announced-epoch successor must consume both ranges"
+            );
+            Assert.That(disposition, Is.EqualTo(GameDataDisposition.Apply));
+        }
+
+        [Test]
+        public void DepartedTailRejectsDeliveryCoveredByItsRetainedRanges()
+        {
+            Guid sender = Id(24);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(state.NotePlayerLeft(sender, 1U, 5UL, out _), Is.True);
+            Assert.That(
+                Report(state, CountersWithSuperseded(4), Gap(sender, 1, 1), Gap(sender, 2, 4)),
+                Is.True
+            );
+
+            AssertRefused(
+                state.RecordGameData(sender, 2UL, 1U, null, null, out _, out string? diagnostic),
+                diagnostic,
+                "a departed tail must reject a covered delivery"
+            );
+            Assert.That(diagnostic, Does.Contain("includes delivered seq 2"));
+            Assert.That(
+                Stamp(state, sender, 5, out GameDataDisposition disposition),
+                Is.True,
+                "the valid departed-tail successor must consume both ranges"
+            );
+            Assert.That(disposition, Is.EqualTo(GameDataDisposition.Stale));
+        }
+
+        [Test]
         public void DroppedFullAndVolatileGapReasonsAlignWithTheirCounterBuckets()
         {
             /*

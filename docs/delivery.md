@@ -37,7 +37,12 @@ per connection: sender baselines from the room/reconnect snapshots
 lifecycle boundaries, exact gap coverage, stale-incarnation suppression,
 monotonic `RelayStats`, and unsupported-format advisory causality. A
 sequence hole is authorized only by matching prior `DeliveryReport`
-gap ranges; counters are diagnostics, not authorization. The engine
+gap ranges; counters are diagnostics, not authorization. A retained
+range may not cover the delivered sequence itself, even when earlier
+ranges explain a skipped prefix. The validator rejects that contradiction
+before it changes any retained range or sender progress. This applies to
+current and announced epochs and to departed tails. A conforming server
+never sends a covered sequence. The engine
 also bounds its own state: one report carries at most
 `DeliveryAccountability.DeliveryReportMaxGaps` (256) gap ranges, with
 16 announced epochs and 16 departed incarnations retained per sender and
