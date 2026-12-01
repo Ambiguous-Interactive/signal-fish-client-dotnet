@@ -92,6 +92,17 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal const int MaxTotalPendingGaps = 1024;
 
+        private static readonly IComparer<DeliveryGap> GapFromSeqComparer =
+            Comparer<DeliveryGap>.Create(CompareGapByFromSeq);
+
+        internal int ReportSortPasses { get; private set; }
+
+        internal int ReportRetirePasses { get; private set; }
+
+        internal int ReportFullSortPasses { get; private set; }
+
+        internal int RetirementGapVisits { get; private set; }
+
         private readonly bool _protocolV3;
 
         private Dictionary<Guid, SenderProgress> _senders = new Dictionary<Guid, SenderProgress>();
@@ -881,8 +892,66 @@ namespace SignalFish.Client.V3
                 }
 
                 pending.Add(gap);
-                // Ties are impossible: equal from_seq ranges overlap and were already rejected, so the unstable sort is fully deterministic.
-                pending.Sort(CompareGapByFromSeq);
+            }
+
+            /*
+                Each affected list now holds its old prefix followed by this
+                report's additions. Sort only the additions, then append,
+                prepend, or fall back to a full sort when they interleave the
+                retained prefix. Validation already rejected overlaps, so the
+                sorted retained ranges stay nonoverlapping.
+            */
+            foreach (
+                KeyValuePair<
+                    (Guid PlayerId, uint Epoch),
+                    List<(ulong From, ulong To)>
+                > entry in reportRanges
+            )
+            {
+                if (!_pendingGaps.TryGetValue(entry.Key, out List<DeliveryGap>? pending))
+                {
+                    continue;
+                }
+
+                int additionCount = entry.Value.Count;
+                int previousCount = pending.Count - additionCount;
+                ulong firstAdditionSeq = ulong.MaxValue;
+                ulong lastAdditionSeq = 0;
+                for (int index = 0; index < entry.Value.Count; index++)
+                {
+                    (ulong From, ulong To) range = entry.Value[index];
+                    if (range.From < firstAdditionSeq)
+                    {
+                        firstAdditionSeq = range.From;
+                    }
+
+                    if (range.To > lastAdditionSeq)
+                    {
+                        lastAdditionSeq = range.To;
+                    }
+                }
+
+                ReportSortPasses++;
+                bool prepend = previousCount > 0 && lastAdditionSeq < pending[0].FromSeq;
+                bool append =
+                    previousCount == 0 || pending[previousCount - 1].ToSeq < firstAdditionSeq;
+                if (prepend)
+                {
+                    // Ties are impossible: equal from_seq ranges overlap and were already rejected, so the unstable sort is fully deterministic.
+                    pending.Sort(previousCount, additionCount, GapFromSeqComparer);
+                    pending.Reverse(0, previousCount);
+                    pending.Reverse(previousCount, additionCount);
+                    pending.Reverse(0, pending.Count);
+                }
+                else if (append)
+                {
+                    pending.Sort(previousCount, additionCount, GapFromSeqComparer);
+                }
+                else
+                {
+                    ReportFullSortPasses++;
+                    pending.Sort(CompareGapByFromSeq);
+                }
             }
 
             if (unsupportedGap.HasValue)
@@ -895,6 +964,13 @@ namespace SignalFish.Client.V3
             for (int i = 0; i < reportGaps.Count; i++)
             {
                 DeliveryGap gap = reportGaps[i];
+                // Use each validation group once so retirement preserves first-report order without a second set.
+                if (!reportRanges.Remove((gap.FromPlayer, gap.Epoch)))
+                {
+                    continue;
+                }
+
+                ReportRetirePasses++;
                 if (!TryRetireDeparted(gap.FromPlayer, gap.Epoch, out diagnostic))
                 {
                     return false;
@@ -1399,24 +1475,17 @@ namespace SignalFish.Client.V3
                 _pendingGaps.TryGetValue(
                     (gap.FromPlayer, gap.Epoch),
                     out List<DeliveryGap>? pending
-                )
+                ) && OverlapsSortedGaps(pending, gap.FromSeq, gap.ToSeq)
             )
             {
-                for (int i = 0; i < pending.Count; i++)
-                {
-                    DeliveryGap existing = pending[i];
-                    if (gap.FromSeq <= existing.ToSeq && existing.FromSeq <= gap.ToSeq)
-                    {
-                        return "delivery accountability violation: overlapping/duplicate gap "
-                            + FormatNum(gap.FromSeq)
-                            + "..="
-                            + FormatNum(gap.ToSeq)
-                            + " for "
-                            + gap.FromPlayer
-                            + " epoch "
-                            + FormatNum(gap.Epoch);
-                    }
-                }
+                return "delivery accountability violation: overlapping/duplicate gap "
+                    + FormatNum(gap.FromSeq)
+                    + "..="
+                    + FormatNum(gap.ToSeq)
+                    + " for "
+                    + gap.FromPlayer
+                    + " epoch "
+                    + FormatNum(gap.Epoch);
             }
 
             return null;
@@ -1451,19 +1520,16 @@ namespace SignalFish.Client.V3
 
             if (received == expected)
             {
-                for (int i = 0; i < gaps.Count; i++)
+                if (OverlapsSortedGaps(gaps, received, received))
                 {
-                    if (gaps[i].FromSeq <= received && received <= gaps[i].ToSeq)
-                    {
-                        diagnostic =
-                            "delivery accountability violation: prior gap report for "
-                            + key.PlayerId
-                            + " epoch "
-                            + FormatNum(key.Epoch)
-                            + " includes delivered seq "
-                            + FormatNum(received);
-                        return false;
-                    }
+                    diagnostic =
+                        "delivery accountability violation: prior gap report for "
+                        + key.PlayerId
+                        + " epoch "
+                        + FormatNum(key.Epoch)
+                        + " includes delivered seq "
+                        + FormatNum(received);
+                    return false;
                 }
 
                 diagnostic = null;
@@ -1607,6 +1673,7 @@ namespace SignalFish.Client.V3
                         break;
                     }
 
+                    RetirementGapVisits++;
                     if (gap.FromSeq != next || gap.ToSeq > finalSeq)
                     {
                         diagnostic = null;
@@ -1812,6 +1879,26 @@ namespace SignalFish.Client.V3
         private static int CompareGapByFromSeq(DeliveryGap left, DeliveryGap right)
         {
             return left.FromSeq.CompareTo(right.FromSeq);
+        }
+
+        private static bool OverlapsSortedGaps(List<DeliveryGap> gaps, ulong fromSeq, ulong toSeq)
+        {
+            int lower = 0;
+            int upper = gaps.Count;
+            while (lower < upper)
+            {
+                int middle = lower + ((upper - lower) / 2);
+                if (gaps[middle].ToSeq < fromSeq)
+                {
+                    lower = middle + 1;
+                }
+                else
+                {
+                    upper = middle;
+                }
+            }
+
+            return lower < gaps.Count && gaps[lower].FromSeq <= toSeq;
         }
 
         private static string? ValidateEpoch(Guid playerId, uint epoch, string source)
