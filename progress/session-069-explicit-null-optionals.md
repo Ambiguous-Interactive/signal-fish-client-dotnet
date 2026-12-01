@@ -40,4 +40,14 @@ the new source:
 - `dotnet tool run csharpier -- check src unity tests`: 230 files clean.
 
 The net8.0 runtime is not installed on this host; hosted CI runs that
-target. The Unity protocol mirror received the same two source changes.
+target. The Unity protocol mirror received the same source changes.
+
+## CI unblock
+
+The hosted conformance lane was already red on main (`46269220925`) with
+CA2027 at `SignalFishClient.cs:736`: the async-dispose timeout used an
+uncancelled `Task.Delay`. The SDK 11.0.100 analyzer reports the rule as an
+error. The delay now carries a `CancellationTokenSource` token and the
+timer is cancelled when the grace window closes. The library and E2E
+projects build clean under SDK 11.0.100, and the 1015-test net10.0 suite
+still passes. This is a separate commit and changes no shutdown decision.

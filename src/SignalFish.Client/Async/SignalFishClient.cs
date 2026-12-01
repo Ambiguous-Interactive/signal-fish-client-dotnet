@@ -731,11 +731,13 @@ namespace SignalFish.Client.Async
                     bound covers a loop parked outside its own checks (a
                     stalled send, an event queue nobody drains).
                 */
+                using CancellationTokenSource timeoutCancellation = new CancellationTokenSource();
                 Task finished = await Task.WhenAny(
                         loop,
-                        Task.Delay(_options.ShutdownTimeoutMilliseconds)
+                        Task.Delay(_options.ShutdownTimeoutMilliseconds, timeoutCancellation.Token)
                     )
                     .ConfigureAwait(false);
+                timeoutCancellation.Cancel();
                 if (finished != loop)
                 {
                     Finalize(new TransportClose(0));
