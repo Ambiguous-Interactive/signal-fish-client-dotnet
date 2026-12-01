@@ -1528,6 +1528,204 @@ namespace SignalFish.Client.Tests.V3
             );
         }
 
+        [Test]
+        public void ReportBatchesSortAndRetirementPerSenderEpoch()
+        {
+            Guid senderA = Id(1);
+            Guid senderB = Id(2);
+            Guid senderC = Id(3);
+            Guid senderD = Id(4);
+            DeliveryAccountability state = NewV3();
+            foreach (Guid sender in new[] { senderA, senderB })
+            {
+                Assert.That(Join(state, Player(sender, 1)), Is.True);
+                Assert.That(Stamp(state, sender, 1), Is.True);
+                Assert.That(Join(state, Player(sender, 2)), Is.True);
+                Assert.That(StampEpoch(state, sender, 2U, 1), Is.True);
+            }
+
+            foreach (Guid sender in new[] { senderC, senderD })
+            {
+                Assert.That(Join(state, Player(sender, 1)), Is.True);
+                Assert.That(Stamp(state, sender, 1), Is.True);
+            }
+
+            DeliveryCountersByClass counters = new DeliveryCountersByClass(
+                new ReliableDeliveryCounters(0, 0, 2),
+                new LatestDeliveryCounters(0, 2, 2, 0, 0),
+                new VolatileDeliveryCounters(0, 2, 0, 0)
+            );
+            DeliveryGap[] gaps =
+            {
+                new DeliveryGap(senderA, 2U, 2, 2, DeliveryGapReason.LatestSuperseded),
+                new DeliveryGap(senderA, 2U, 4, 4, DeliveryGapReason.LatestDroppedFull),
+                new DeliveryGap(senderB, 2U, 2, 2, DeliveryGapReason.LatestSuperseded),
+                new DeliveryGap(senderB, 2U, 4, 4, DeliveryGapReason.LatestDroppedFull),
+                new DeliveryGap(senderC, 1U, 2, 2, DeliveryGapReason.VolatileDropped),
+                new DeliveryGap(senderC, 1U, 4, 4, DeliveryGapReason.UnsupportedFormat),
+                new DeliveryGap(senderD, 1U, 2, 2, DeliveryGapReason.VolatileDropped),
+                new DeliveryGap(senderD, 1U, 4, 4, DeliveryGapReason.UnsupportedFormat),
+            };
+
+            Assert.That(
+                state.RecordReport(gaps, counters, out string? diagnostic),
+                Is.True,
+                diagnostic
+            );
+            Assert.That(
+                state.ReportSortPasses,
+                Is.EqualTo(4),
+                "each sender/epoch sorts once per report"
+            );
+            Assert.That(
+                state.ReportRetirePasses,
+                Is.EqualTo(4),
+                "each sender/epoch retires once per report"
+            );
+            Assert.That(
+                state.ReportFullSortPasses,
+                Is.EqualTo(0),
+                "new ranges after empty tails need no full retained-backlog sort"
+            );
+        }
+
+        [Test]
+        public void ReportRetiresEachSenderEpochWithOneGapScan()
+        {
+            Guid sender = Id(146);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(state.NotePlayerLeft(sender, 1U, 257UL, out string? left), Is.True, left);
+
+            DeliveryGap[] gaps = new DeliveryGap[256];
+            for (int index = 0; index < gaps.Length; index++)
+            {
+                ulong seq = (ulong)index + 1UL;
+                gaps[index] = new DeliveryGap(
+                    sender,
+                    1U,
+                    seq,
+                    seq,
+                    seq % 2 == 0
+                        ? DeliveryGapReason.VolatileDropped
+                        : DeliveryGapReason.LatestSuperseded
+                );
+            }
+
+            DeliveryCountersByClass counters = new DeliveryCountersByClass(
+                new ReliableDeliveryCounters(0, 0, 0),
+                new LatestDeliveryCounters(0, 128, 0, 0, 0),
+                new VolatileDeliveryCounters(0, 128, 0, 0)
+            );
+            Assert.That(
+                state.RecordReport(gaps, counters, out string? diagnostic),
+                Is.True,
+                diagnostic
+            );
+            Assert.That(
+                state.RetirementGapVisits,
+                Is.EqualTo(256),
+                "one report must not rescan the same incomplete terminal tail for each gap"
+            );
+            Assert.That(state.ReportSortPasses, Is.EqualTo(1));
+            Assert.That(state.ReportRetirePasses, Is.EqualTo(1));
+            Assert.That(state.ReportFullSortPasses, Is.EqualTo(0));
+
+            Assert.That(Stamp(state, sender, 257, out GameDataDisposition disposition), Is.True);
+            Assert.That(disposition, Is.EqualTo(GameDataDisposition.Stale));
+        }
+
+        [Test]
+        public void RetainedGapBacklogAcceptsReorderedReportsWithoutFullResort()
+        {
+            Guid sender = Id(512);
+            const ulong Count = 512;
+            foreach (string ordering in new[] { "ascending", "descending", "interleaved" })
+            {
+                DeliveryAccountability state = NewV3();
+                Assert.That(Join(state, Player(sender, 1)), Is.True, ordering);
+                for (ulong index = 0; index < Count; index++)
+                {
+                    ulong ordinal;
+                    if (ordering == "descending")
+                    {
+                        ordinal = Count - index;
+                    }
+                    else if (ordering == "interleaved" && index % 2 == 0)
+                    {
+                        ordinal = (index / 2) + 1;
+                    }
+                    else if (ordering == "interleaved")
+                    {
+                        ordinal = Count - (index / 2);
+                    }
+                    else
+                    {
+                        ordinal = index + 1;
+                    }
+
+                    ulong seq = ordinal * 2;
+                    Assert.That(
+                        Report(state, CountersWithSuperseded(index + 1), Gap(sender, seq, seq)),
+                        Is.True,
+                        ordering + " report " + index.ToString(CultureInfo.InvariantCulture)
+                    );
+                }
+
+                Assert.That(state.ReportSortPasses, Is.EqualTo((int)Count), ordering);
+                Assert.That(state.ReportRetirePasses, Is.EqualTo((int)Count), ordering);
+                if (ordering == "interleaved")
+                {
+                    Assert.That(
+                        state.ReportFullSortPasses,
+                        Is.GreaterThan(0),
+                        "interleaved additions must fall back to a full sort"
+                    );
+                }
+                else
+                {
+                    Assert.That(
+                        state.ReportFullSortPasses,
+                        Is.EqualTo(0),
+                        ordering + " additions must not sort the retained prefix"
+                    );
+                }
+
+                DeliveryGap[] overlaps =
+                {
+                    Gap(sender, 2, 2),
+                    Gap(sender, 1, 2),
+                    Gap(sender, 3, 5),
+                    Gap(sender, Count, Count + 2),
+                    Gap(sender, Count * 2, (Count * 2) + 1),
+                };
+                foreach (DeliveryGap overlap in overlaps)
+                {
+                    ulong units = overlap.ToSeq - overlap.FromSeq + 1UL;
+                    Assert.That(
+                        state.RecordReport(
+                            new[] { overlap },
+                            CountersWithSuperseded(Count + units),
+                            out string? diagnostic
+                        ),
+                        Is.False,
+                        ordering + " overlap must be rejected"
+                    );
+                    Assert.That(diagnostic, Does.Contain("overlapping/duplicate gap"));
+                }
+
+                for (ulong seq = 1; seq <= (Count * 2) + 1; seq += 2)
+                {
+                    Assert.That(
+                        Stamp(state, sender, seq, out GameDataDisposition disposition),
+                        Is.True,
+                        ordering + " drain " + seq.ToString(CultureInfo.InvariantCulture)
+                    );
+                    Assert.That(disposition, Is.EqualTo(GameDataDisposition.Apply));
+                }
+            }
+        }
+
         // Mirrors the Rust id(value) helper: a deterministic Guid whose first eight bytes carry the value little-endian.
         private static Guid Id(ulong value)
         {
