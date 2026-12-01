@@ -497,6 +497,43 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void ReorderedDuplicateRangesInOneReportAreRejectedAtomically()
+        {
+            Guid sender = Id(147);
+            DeliveryAccountability state = NewV3();
+            Assert.That(Join(state, Player(sender, 1)), Is.True);
+            Assert.That(Stamp(state, sender, 1), Is.True);
+
+            /*
+                Validation must catch duplicates inside the report even when
+                equal ranges are separated by a lower range, before any list
+                is appended or sorted.
+            */
+            AssertRefused(
+                state.RecordReport(
+                    new[] { Gap(sender, 4, 4), Gap(sender, 2, 2), Gap(sender, 4, 4) },
+                    CountersWithSuperseded(3),
+                    out string? diagnostic
+                ),
+                diagnostic,
+                "a reordered duplicate range must be rejected"
+            );
+            Assert.That(diagnostic, Does.Contain("overlapping/duplicate gap 4..=4"));
+
+            Assert.That(
+                Report(state, CountersWithSuperseded(1), Gap(sender, 2, 2)),
+                Is.True,
+                "the rejected report must have committed nothing"
+            );
+            Assert.That(Stamp(state, sender, 3), Is.True);
+            AssertRefused(
+                state.RecordGameData(sender, 5UL, 1U, null, null, out _, out string? retained),
+                retained,
+                "the rejected duplicate range must not explain a later sequence"
+            );
+        }
+
+        [Test]
         public void PriorityLifecycleControlDoesNotInvalidateQueuedOldEpochData()
         {
             Guid sender = Id(5);
