@@ -23,7 +23,8 @@ returned `false`:
 The source now checks `TryReadNull` first and keeps a presence flag so a
 repeated `connected_at` key is still refused. `IncomingGameData` stores
 `seq`/`epoch` as nullable values and passes them to the constructor
-unchanged.
+unchanged. The v3 delivery gate still rejects a missing stamp; only the
+decode layer changes.
 
 The three repeated-key controls stay red on the old source and pass on
 the new source:

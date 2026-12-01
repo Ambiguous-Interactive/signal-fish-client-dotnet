@@ -49,8 +49,9 @@ changes (CI, tests, tooling, docs) are not listed.
   behave as before (one notice, JSON fallback, connection stays open).
 - Optional protocol fields now accept an explicit JSON `null` as absent:
   `PlayerInfo.ConnectedAt`, `SpectatorInfo.ConnectedAt`, and
-  `IncomingGameData.Seq`/`Epoch` no longer fail the whole frame when a
-  re-serializing middlebox emits `null` instead of omitting them.
+  `IncomingGameData.Seq`/`Epoch` treat an explicit `null` as absent, as
+  when a re-serializing middlebox omits them. On v3 connections, a missing
+  stamp is still a delivery violation.
 - Wire shapes the server may legally omit no longer fail decode.
   `GoingAway` without the optional `retry_after_secs` hint (the default
   graceful-drain shape) surfaced as a protocol violation and hid the
