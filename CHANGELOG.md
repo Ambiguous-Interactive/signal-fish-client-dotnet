@@ -41,6 +41,11 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- Direct session plans now reject unspecified, multicast,
+  limited-broadcast, numeric alias, and scoped IPv6 endpoints,
+  including IPv4-mapped IPv6 forms, matching the server's
+  host-election boundary. Relay fallback and valid DNS or unicast
+  targets keep their existing behavior. (#154)
 - A protocol-v3 `GameData` frame whose sequence a retained
   `DeliveryReport` already reports dropped is now rejected, including
   when earlier ranges explain a skipped prefix. The refused frame

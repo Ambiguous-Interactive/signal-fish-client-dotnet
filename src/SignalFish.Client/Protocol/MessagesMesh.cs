@@ -2,6 +2,8 @@ namespace SignalFish.Client.Protocol
 {
     using System;
     using System.Collections.Generic;
+    using System.Net;
+    using System.Net.Sockets;
 
     /// <summary>
     /// The session topology a v3 <c>SessionPlan</c> selects (S→C).
@@ -284,13 +286,137 @@ namespace SignalFish.Client.Protocol
                 state = scanner.EndMember();
             }
 
-            if (state != JsonMemberState.EndObject || host is null || !portSeen)
+            if (
+                state != JsonMemberState.EndObject
+                || host is null
+                || !portSeen
+                || !IsUsableHost(host)
+            )
             {
                 return false;
             }
 
             endpoint = new DirectEndpointInfo(host, port);
             return true;
+        }
+
+        /// <summary>
+        /// Applies the server's Direct host-election boundary to a decoded
+        /// endpoint: unspecified, multicast, limited-broadcast, and numeric
+        /// alias spellings are unusable, including IPv4-mapped IPv6 forms.
+        /// Valid DNS names and unicast targets keep their exact spelling.
+        /// </summary>
+        internal static bool IsUsableHost(string host)
+        {
+            if (host.Length == 0 || !string.Equals(host.Trim(), host, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (host.Contains('%', StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string hostname = host.EndsWith('.') ? host.Substring(0, host.Length - 1) : host;
+            if (hostname.Length == 0 || hostname.Length > 253)
+            {
+                return false;
+            }
+
+            if (IPAddress.TryParse(hostname, out IPAddress? address))
+            {
+                if (IsUnusableAddress(address))
+                {
+                    return false;
+                }
+
+                /*
+                    A trailing root dot makes an IPv4-looking value a usable
+                    absolute DNS name; keep it. A dotted IPv6 literal is not
+                    DNS syntax, so only the exact literal spelling is valid.
+                */
+                return string.Equals(hostname, host, StringComparison.Ordinal)
+                    || address.AddressFamily == AddressFamily.InterNetwork;
+            }
+
+            if (IsUnusableIpv4Alias(hostname) || hostname.Length == 0)
+            {
+                return false;
+            }
+
+            int start = 0;
+            while (start <= hostname.Length)
+            {
+                int end = hostname.IndexOf('.', start);
+                if (end < 0)
+                {
+                    end = hostname.Length;
+                }
+
+                int length = end - start;
+                if (
+                    length == 0
+                    || length > 63
+                    || !IsAsciiAlphanumeric(hostname[start])
+                    || !IsAsciiAlphanumeric(hostname[end - 1])
+                )
+                {
+                    return false;
+                }
+
+                for (int index = start; index < end; index++)
+                {
+                    char value = hostname[index];
+                    if (!IsAsciiAlphanumeric(value) && value != '-')
+                    {
+                        return false;
+                    }
+                }
+
+                if (end == hostname.Length)
+                {
+                    return true;
+                }
+
+                start = end + 1;
+            }
+
+            return false;
+        }
+
+        private static bool IsUnusableAddress(IPAddress address)
+        {
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                return IsUnusableIpv4Address(address);
+            }
+
+            return address.Equals(IPAddress.IPv6Any)
+                || address.IsIPv6Multicast
+                || (address.IsIPv4MappedToIPv6 && IsUnusableIpv4Address(address.MapToIPv4()));
+        }
+
+        private static bool IsUnusableIpv4Address(IPAddress address)
+        {
+            byte[] bytes = address.GetAddressBytes();
+            return address.Equals(IPAddress.Any)
+                || (bytes[0] >= 224 && bytes[0] <= 239)
+                || address.Equals(IPAddress.Broadcast);
+        }
+
+        private static bool IsUnusableIpv4Alias(string hostname)
+        {
+            return IPAddress.TryParse(hostname, out IPAddress? address)
+                && address.AddressFamily == AddressFamily.InterNetwork
+                && IsUnusableIpv4Address(address);
+        }
+
+        private static bool IsAsciiAlphanumeric(char value)
+        {
+            return (value >= '0' && value <= '9')
+                || (value >= 'a' && value <= 'z')
+                || (value >= 'A' && value <= 'Z');
         }
     }
 
