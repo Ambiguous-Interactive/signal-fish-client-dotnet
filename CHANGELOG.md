@@ -41,6 +41,11 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- A protocol-v3 `GameData` frame whose sequence a retained
+  `DeliveryReport` already reports dropped is now rejected, including
+  when earlier ranges explain a skipped prefix. The refused frame
+  leaves every retained range and sender progress unchanged. A
+  conforming server never sends a covered sequence. (#147)
 - A handshake that requests an unsupported `game_data_format` now honors
   the server's pinned downgrade contract exactly: the refused encoding
   can no longer be re-negotiated after the server's one downgrade

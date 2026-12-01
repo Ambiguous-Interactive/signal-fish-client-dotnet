@@ -1512,6 +1512,24 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
+            /*
+                The prefix is fully explained, but the delivered sequence
+                itself must not start a retained range. Reject before
+                draining so the refusal leaves every range and the sender
+                progress unchanged.
+            */
+            if (consumed < gaps.Count && gaps[consumed].FromSeq <= received)
+            {
+                diagnostic =
+                    "delivery accountability violation: prior gap report for "
+                    + key.PlayerId
+                    + " epoch "
+                    + FormatNum(key.Epoch)
+                    + " includes delivered seq "
+                    + FormatNum(received);
+                return false;
+            }
+
             gaps.RemoveRange(0, consumed);
             if (gaps.Count == 0)
             {
