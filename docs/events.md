@@ -154,6 +154,12 @@ types themselves:
 | `PeerTransportStatusMessage` | `PeerId`, `Transport`, `Connected` | `PeerTransportStatus` |
 | `IncomingSignalMessage` | `From`, `Generation`, `Signal` (verbatim, as UTF-8 bytes) | `Signal` |
 
+A `SessionPlan` Direct endpoint rejects unspecified, multicast,
+limited-broadcast, numeric alias, and scoped IPv6 spellings, including
+IPv4-mapped IPv6 forms, matching the server's host-election boundary. A
+rejected plan follows the normal decode-failure path and does not replace the
+previous plan. Relay fallback and valid DNS or unicast targets are unchanged.
+
 `ProtocolViolation` carries `Violation` (the offending `MessageKind`;
 `default` for transport-level violations) and `Diagnostic` (the
 accountability rule the frame broke, or `null`). `UnknownMessage` carries
