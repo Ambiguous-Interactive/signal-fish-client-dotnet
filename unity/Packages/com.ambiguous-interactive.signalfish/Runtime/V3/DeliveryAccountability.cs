@@ -92,6 +92,14 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal const int MaxTotalPendingGaps = 1024;
 
+        /// <summary>
+        /// Maximum terminal reconnect incarnations retained against a delayed
+        /// duplicate. The server assigns increasing epochs, and a full room
+        /// baseline clears the fence, so one room stay is the realistic
+        /// window.
+        /// </summary>
+        internal const int MaxRetiredReconnectIncarnations = 64;
+
         private static readonly IComparer<DeliveryGap> GapFromSeqComparer =
             Comparer<DeliveryGap>.Create(CompareGapByFromSeq);
 
@@ -117,6 +125,9 @@ namespace SignalFish.Client.V3
 
         private readonly Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> _pendingGaps =
             new Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>>();
+
+        private readonly Queue<(Guid PlayerId, uint Epoch)> _retiredReconnectIncarnations =
+            new Queue<(Guid PlayerId, uint Epoch)>();
 
         private DeliveryGap? _unadvisedUnsupportedGap;
 
@@ -146,6 +157,7 @@ namespace SignalFish.Client.V3
             _staleSenders.Clear();
             _departedSenders.Clear();
             _pendingGaps.Clear();
+            _retiredReconnectIncarnations.Clear();
             _unadvisedUnsupportedGap = null;
         }
 
@@ -388,6 +400,42 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// Whether a protocol-v3 reconnect repeats the sender's current or
+        /// already-announced incarnation. Call before
+        /// <see cref="NotePlayerReconnected"/> so an exact repeat cannot
+        /// surface a second callback.
+        /// </summary>
+        public bool IsDuplicateReconnect(Guid playerId, uint? epoch)
+        {
+            if (!_protocolV3 || !epoch.HasValue)
+            {
+                return false;
+            }
+
+            uint candidate = epoch.GetValueOrDefault();
+            return (
+                    _senders.TryGetValue(playerId, out SenderProgress progress)
+                    && progress.Epoch == candidate
+                ) || AnnouncedContains(playerId, candidate);
+        }
+
+        /// <summary>
+        /// Whether a reconnect names an incarnation already ended by a
+        /// terminal <c>PlayerLeft</c>. A delayed duplicate must not resurrect
+        /// the roster entry.
+        /// </summary>
+        public bool IsRetiredReconnect(Guid playerId, uint? epoch)
+        {
+            if (!_protocolV3 || !epoch.HasValue)
+            {
+                return false;
+            }
+
+            (Guid PlayerId, uint Epoch) key = (playerId, epoch.GetValueOrDefault());
+            return _retiredReconnectIncarnations.Contains(key);
+        }
+
+        /// <summary>
         /// Records a departed player incarnation and its terminal
         /// watermark; retirement completes once the terminal coverage is
         /// explainable.
@@ -531,6 +579,7 @@ namespace SignalFish.Client.V3
 
             _departedSenders[(playerId, leftEpoch)] = leftFinalSeq;
             _staleSenders.Add(playerId);
+            RetireReconnectIncarnation(playerId, leftEpoch);
             return TryRetireDeparted(playerId, leftEpoch, out diagnostic);
         }
 
@@ -1605,6 +1654,21 @@ namespace SignalFish.Client.V3
 
             diagnostic = null;
             return true;
+        }
+
+        private void RetireReconnectIncarnation(Guid playerId, uint epoch)
+        {
+            (Guid PlayerId, uint Epoch) key = (playerId, epoch);
+            if (_retiredReconnectIncarnations.Contains(key))
+            {
+                return;
+            }
+
+            _retiredReconnectIncarnations.Enqueue(key);
+            while (_retiredReconnectIncarnations.Count > MaxRetiredReconnectIncarnations)
+            {
+                _retiredReconnectIncarnations.Dequeue();
+            }
         }
 
         private bool TryRetireDeparted(Guid playerId, uint epoch, out string? diagnostic)

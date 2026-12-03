@@ -697,19 +697,40 @@ namespace SignalFish.Client.Polling
                         return PollEvent.FromViolation(envelope.Message, envelope.Raw);
                     }
 
-                    verdict = gate.NotePlayerReconnected(
-                        playerReconnected.PlayerId,
-                        playerReconnected.Epoch
+                    string? metadataError = ValidateReconnectMetadata(
+                        in playerReconnected,
+                        gate.IsProtocolV3
                     );
-                    if (verdict.Suppress)
+                    if (metadataError != null)
+                    {
+                        return PollEvent.FromViolation(
+                            envelope.Message,
+                            metadataError,
+                            envelope.Raw
+                        );
+                    }
+
+                    if (
+                        gate.IsRetiredReconnect(playerReconnected.PlayerId, playerReconnected.Epoch)
+                    )
                     {
                         return null;
                     }
 
-                    return PollEvent.FromPlayerReconnected(
+                    bool duplicateReconnect = gate.IsDuplicateReconnect(
                         playerReconnected.PlayerId,
-                        envelope.Raw
+                        playerReconnected.Epoch
                     );
+                    verdict = gate.NotePlayerReconnected(
+                        playerReconnected.PlayerId,
+                        playerReconnected.Epoch
+                    );
+                    if (verdict.Suppress || duplicateReconnect)
+                    {
+                        return null;
+                    }
+
+                    return PollEvent.FromPlayerReconnected(in playerReconnected, envelope.Raw);
                 case MessageKind.GameStarting:
                     if (
                         !GameStartingMessage.TryDecode(
@@ -876,6 +897,48 @@ namespace SignalFish.Client.Polling
                     */
                     return null;
             }
+        }
+
+        /// <summary>
+        /// Check the optional reconnect metadata against its lifecycle frame.
+        /// The server publishes the returning member's current player info
+        /// with the reconnect notification (signal-fish-server PR #1169). Its
+        /// identity must match <c>player_id</c>; protocol v3 also repeats the
+        /// new epoch and starts the relay sequence at zero, while protocol v2
+        /// omits both version-only fields.
+        /// </summary>
+        private static string? ValidateReconnectMetadata(
+            in PlayerReconnectedMessage message,
+            bool protocolV3
+        )
+        {
+            if (!message.Player.HasValue)
+            {
+                return null;
+            }
+
+            PlayerInfo player = message.Player.GetValueOrDefault();
+            if (player.Id != message.PlayerId)
+            {
+                return "lifecycle violation: PlayerReconnected metadata names "
+                    + player.Id
+                    + " instead of "
+                    + message.PlayerId;
+            }
+
+            if (protocolV3)
+            {
+                if (!message.Epoch.HasValue || player.Epoch != message.Epoch || player.Seq != 0)
+                {
+                    return "lifecycle violation: PlayerReconnected metadata epoch/seq disagrees with its lifecycle";
+                }
+            }
+            else if (player.Epoch.HasValue || player.Seq.HasValue)
+            {
+                return "lifecycle violation: v2 PlayerReconnected metadata exposed epoch/seq";
+            }
+
+            return null;
         }
     }
 }

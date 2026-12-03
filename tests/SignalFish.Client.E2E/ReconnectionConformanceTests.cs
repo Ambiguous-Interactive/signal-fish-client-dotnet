@@ -201,11 +201,45 @@ namespace SignalFish.Client.E2E
                             "the reclaim must carry the current roster — carol joined during the gap"
                         );
 
-                        await E2EHarness.WaitForEventAsync(
+                        PollEvent bobReconnected = await E2EHarness.WaitForEventAsync(
                             alice,
                             e =>
                                 e.Kind == PollEventKind.PlayerReconnected
                                 && e.LeftPlayerId == bobSeat.PlayerId
+                        );
+                        PlayerInfo bobSnapshot = default;
+                        foreach (PlayerInfo player in reconnected.Snapshot.CurrentPlayers)
+                        {
+                            if (player.Id == bobSeat.PlayerId)
+                            {
+                                bobSnapshot = player;
+                                break;
+                            }
+                        }
+
+                        Assert.That(
+                            bobSnapshot.Id,
+                            Is.EqualTo(bobSeat.PlayerId),
+                            "the reclaim snapshot must name the returning seat"
+                        );
+                        PlayerInfo? metadata = bobReconnected.PlayerReconnected.Player;
+                        Assert.That(
+                            metadata.HasValue,
+                            Is.True,
+                            "the reconnect callback must carry current roster metadata"
+                        );
+                        Assert.That(metadata!.Value.Id, Is.EqualTo(bobSeat.PlayerId));
+                        Assert.That(metadata.Value.Name, Is.EqualTo(bobSnapshot.Name));
+                        Assert.That(
+                            metadata.Value.IsAuthority,
+                            Is.EqualTo(bobSnapshot.IsAuthority)
+                        );
+                        Assert.That(metadata.Value.IsReady, Is.EqualTo(bobSnapshot.IsReady));
+                        Assert.That(metadata.Value.Epoch, Is.EqualTo(bobSnapshot.Epoch));
+                        Assert.That(
+                            metadata.Value.Seq,
+                            Is.EqualTo(0ul),
+                            "a v3 reconnect restarts the relay sequence at zero"
                         );
 
                         Assert.That(

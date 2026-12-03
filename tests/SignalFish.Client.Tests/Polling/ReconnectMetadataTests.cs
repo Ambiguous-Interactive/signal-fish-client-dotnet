@@ -1,0 +1,512 @@
+namespace SignalFish.Client.Tests.Polling
+{
+    using System;
+    using System.Text;
+    using NUnit.Framework;
+    using SignalFish.Client.Core;
+    using SignalFish.Client.Polling;
+    using SignalFish.Client.Protocol;
+    using SignalFish.Client.Transport;
+    using SignalFish.Client.V3;
+
+    /// <summary>
+    /// Reconnect roster-metadata anchors: the optional current player info
+    /// rides the <c>PlayerReconnected</c> event for v2 and v3, malformed
+    /// identity/epoch/sequence frames stay protocol violations, duplicate v3
+    /// reconnects never surface a second callback, and a delayed duplicate for
+    /// a terminal incarnation cannot resurrect the roster entry.
+    /// </summary>
+    [TestFixture]
+    public sealed class ReconnectMetadataTests
+    {
+        private static readonly Guid Peer = new Guid("00000000-0000-0000-0000-00000000000b");
+        private static readonly Guid Other = new Guid("00000000-0000-0000-0000-00000000000c");
+        private static readonly string[] JsonFormats = { "json" };
+
+        [Test]
+        public void DecodeLegacyFrameWithoutMetadataLeavesPlayerNull()
+        {
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes("{\"player_id\":\"" + Peer + "\"}"),
+                    out PlayerReconnectedMessage message
+                ),
+                Is.True
+            );
+            Assert.That(message.PlayerId, Is.EqualTo(Peer));
+            Assert.That(message.Player, Is.Null);
+        }
+
+        [Test]
+        public void DecodeMetadataCarriesCurrentValues()
+        {
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: true,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes(
+                        "{\"player_id\":\"" + Peer + "\",\"epoch\":2,\"player\":" + metadata + "}"
+                    ),
+                    out PlayerReconnectedMessage message
+                ),
+                Is.True
+            );
+            Assert.That(message.Epoch, Is.EqualTo(2u));
+            Assert.That(message.Player.HasValue, Is.True);
+            Assert.That(message.Player!.Value.Id, Is.EqualTo(Peer));
+            Assert.That(message.Player.Value.Name, Is.EqualTo("current name"));
+            Assert.That(message.Player.Value.IsAuthority, Is.True);
+            Assert.That(message.Player.Value.IsReady, Is.True);
+            Assert.That(message.Player.Value.Epoch, Is.EqualTo(2u));
+            Assert.That(message.Player.Value.Seq, Is.EqualTo(0ul));
+        }
+
+        [Test]
+        public void DecodeExplicitNullMetadataTreatsItAsAbsent()
+        {
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes("{\"player_id\":\"" + Peer + "\",\"player\":null}"),
+                    out PlayerReconnectedMessage message
+                ),
+                Is.True
+            );
+            Assert.That(message.Player, Is.Null);
+        }
+
+        [Test]
+        public void DecodeRepeatedMetadataIsRejected()
+        {
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes("{\"player_id\":\"" + Peer + "\",\"player\":null,\"player\":null}"),
+                    out _
+                ),
+                Is.False
+            );
+        }
+
+        [Test]
+        public void DecodeWrongTypedMetadataIsRejected()
+        {
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes("{\"player_id\":\"" + Peer + "\",\"player\":\"nope\"}"),
+                    out _
+                ),
+                Is.False
+            );
+            Assert.That(
+                PlayerReconnectedMessage.TryDecode(
+                    Bytes(
+                        "{\"player_id\":\""
+                            + Peer
+                            + "\",\"player\":{\"id\":\""
+                            + Peer
+                            + "\",\"name\":7,\"is_authority\":false,\"is_ready\":false}}"
+                    ),
+                    out _
+                ),
+                Is.False
+            );
+        }
+
+        [Test]
+        public void V2LegacyFrameWithoutMetadataPreservesTheCallback()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: null, playerJson: null),
+                gate,
+                new SignalFishStateMachine()
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+            Assert.That(translated.Event.LeftPlayerId, Is.EqualTo(Peer));
+            Assert.That(translated.Event.PlayerReconnected.Player, Is.Null);
+        }
+
+        [Test]
+        public void V2MetadataCarriesCurrentValuesWithoutVersionFields()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: true,
+                ready: true,
+                epoch: null,
+                seq: null
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: null, playerJson: metadata),
+                gate,
+                new SignalFishStateMachine()
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+            PlayerInfo? player = translated.Event.PlayerReconnected.Player;
+            Assert.That(player.HasValue, Is.True);
+            Assert.That(player!.Value.Id, Is.EqualTo(Peer));
+            Assert.That(player.Value.Name, Is.EqualTo("current name"));
+            Assert.That(player.Value.IsAuthority, Is.True);
+            Assert.That(player.Value.IsReady, Is.True);
+            Assert.That(player.Value.Epoch, Is.Null);
+            Assert.That(player.Value.Seq, Is.Null);
+        }
+
+        [Test]
+        public void V2MetadataWithVersionFieldsIsAProtocolViolation()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: true,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: null, playerJson: metadata),
+                gate,
+                new SignalFishStateMachine()
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.ProtocolViolation));
+            Assert.That(translated.Event.Diagnostic, Does.Contain("v2 PlayerReconnected metadata"));
+        }
+
+        [Test]
+        public void V3MetadataCarriesCurrentValuesAndExposesTheEvent()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: true,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: 2, playerJson: metadata),
+                gate,
+                machine
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+            Assert.That(translated.Event.PlayerReconnected.Epoch, Is.EqualTo(2u));
+            PlayerInfo? player = translated.Event.PlayerReconnected.Player;
+            Assert.That(player.HasValue, Is.True);
+            Assert.That(player!.Value.Id, Is.EqualTo(Peer));
+            Assert.That(player.Value.Name, Is.EqualTo("current name"));
+            Assert.That(player.Value.IsAuthority, Is.True);
+            Assert.That(player.Value.IsReady, Is.True);
+            Assert.That(player.Value.Epoch, Is.EqualTo(2u));
+            Assert.That(player.Value.Seq, Is.EqualTo(0ul));
+        }
+
+        [Test]
+        public void V3MetadataWithMismatchedIdIsAProtocolViolation()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Other,
+                "wrong id",
+                authority: false,
+                ready: false,
+                epoch: 2,
+                seq: 0
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: 2, playerJson: metadata),
+                gate,
+                machine
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.ProtocolViolation));
+            Assert.That(translated.Event.Diagnostic, Does.Contain("metadata names"));
+        }
+
+        [Test]
+        public void V3MetadataWithMismatchedEpochIsAProtocolViolation()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: false,
+                ready: false,
+                epoch: 3,
+                seq: 0
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: 2, playerJson: metadata),
+                gate,
+                machine
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.ProtocolViolation));
+            Assert.That(translated.Event.Diagnostic, Does.Contain("epoch/seq"));
+        }
+
+        [Test]
+        public void V3MetadataWithNonZeroSequenceIsAProtocolViolation()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: false,
+                ready: false,
+                epoch: 2,
+                seq: 1
+            );
+            FrameTranslation translated = Translate(
+                ReconnectedWire(Peer, epoch: 2, playerJson: metadata),
+                gate,
+                machine
+            );
+
+            Assert.That(translated.HasEvent, Is.True);
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.ProtocolViolation));
+            Assert.That(translated.Event.Diagnostic, Does.Contain("epoch/seq"));
+        }
+
+        [Test]
+        public void V3DuplicateReconnectDoesNotEmitASecondCallback()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: false,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            string wire = ReconnectedWire(Peer, epoch: 2, playerJson: metadata);
+
+            FrameTranslation first = Translate(wire, gate, machine);
+            Assert.That(first.HasEvent, Is.True);
+            Assert.That(first.Event.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+
+            FrameTranslation duplicate = Translate(wire, gate, machine);
+            Assert.That(duplicate.HasEvent, Is.False);
+            Assert.That(duplicate.HasViolation, Is.False);
+        }
+
+        [Test]
+        public void V3ReconnectAfterTerminalLeaveIsDiscarded()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: false,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            string reconnect = ReconnectedWire(Peer, epoch: 2, playerJson: metadata);
+
+            Assert.That(Translate(reconnect, gate, machine).HasEvent, Is.True);
+            Assert.That(
+                Translate(LeftWire(Peer, epoch: 2, finalSeq: 0), gate, machine).HasEvent,
+                Is.True
+            );
+            Assert.That(gate.IsRetiredReconnect(Peer, 2), Is.True);
+
+            FrameTranslation delayed = Translate(reconnect, gate, machine);
+            Assert.That(delayed.HasEvent, Is.False);
+            Assert.That(delayed.HasViolation, Is.False);
+        }
+
+        [Test]
+        public void V3RoomResetClearsTheRetiredFence()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            Assert.That(
+                Translate(LeftWire(Peer, epoch: 1, finalSeq: 0), gate, machine).HasEvent,
+                Is.True
+            );
+            Assert.That(gate.IsRetiredReconnect(Peer, 1), Is.True);
+
+            gate.ResetRoom();
+            Assert.That(gate.IsRetiredReconnect(Peer, 1), Is.False);
+        }
+
+        [Test]
+        public void V3AuthoritativeBaselineClearsTheRetiredFence()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            Assert.That(
+                Translate(LeftWire(Peer, epoch: 1, finalSeq: 0), gate, machine).HasEvent,
+                Is.True
+            );
+            Assert.That(gate.IsRetiredReconnect(Peer, 1), Is.True);
+
+            GateVerdict rebaseline = gate.RebaselineSnapshot(
+                new[]
+                {
+                    new PlayerInfo(
+                        Peer,
+                        "fresh room",
+                        isAuthority: false,
+                        isReady: false,
+                        connectedAt: null,
+                        epoch: 1,
+                        seq: 0
+                    ),
+                }
+            );
+            Assert.That(rebaseline.Diagnostic, Is.Null);
+            Assert.That(
+                gate.IsRetiredReconnect(Peer, 1),
+                Is.False,
+                "a fresh authoritative room baseline clears the terminal fence"
+            );
+        }
+
+        [Test]
+        public void V3DuplicateIsInertForTheAuthoritativeBaseline()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string metadata = PlayerJson(
+                Peer,
+                "current name",
+                authority: false,
+                ready: true,
+                epoch: 2,
+                seq: 0
+            );
+            string wire = ReconnectedWire(Peer, epoch: 2, playerJson: metadata);
+
+            Assert.That(Translate(wire, gate, machine).HasEvent, Is.True);
+            Assert.That(gate.IsDuplicateReconnect(Peer, 2), Is.True);
+
+            /*
+                A duplicate frame must not advance the gate again: the
+                current sender epoch stays at the baseline until data arrives.
+            */
+            FrameTranslation duplicate = Translate(wire, gate, machine);
+            Assert.That(duplicate.HasEvent, Is.False);
+            Assert.That(gate.IsDuplicateReconnect(Peer, 2), Is.True);
+        }
+
+        private static (DeliveryGate Gate, SignalFishStateMachine Machine) V3Baseline()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            Assert.That(gate.OnProtocolInfo(3, JsonFormats, out _), Is.True);
+            GateVerdict verdict = gate.RebaselineSnapshot(
+                new[]
+                {
+                    new PlayerInfo(
+                        Peer,
+                        "baseline",
+                        isAuthority: false,
+                        isReady: false,
+                        connectedAt: null,
+                        epoch: 1,
+                        seq: 0
+                    ),
+                }
+            );
+            Assert.That(verdict.Diagnostic, Is.Null);
+            return (gate, new SignalFishStateMachine());
+        }
+
+        private static ReadOnlyMemory<byte> Bytes(string value)
+        {
+            return Encoding.UTF8.GetBytes(value);
+        }
+
+        private static FrameTranslation Translate(
+            string wire,
+            DeliveryGate gate,
+            SignalFishStateMachine machine
+        )
+        {
+            byte[] payload = Encoding.UTF8.GetBytes(wire);
+            FramePipeline.Translate(
+                new TransportFrame(payload, isText: true),
+                payload.Length,
+                gate,
+                machine,
+                out FrameTranslation translated
+            );
+            return translated;
+        }
+
+        private static string ReconnectedWire(Guid playerId, uint? epoch, string? playerJson)
+        {
+            string data = "{\"player_id\":\"" + playerId + "\"";
+            if (epoch.HasValue)
+            {
+                data += ",\"epoch\":" + epoch.GetValueOrDefault();
+            }
+
+            if (playerJson != null)
+            {
+                data += ",\"player\":" + playerJson;
+            }
+
+            return "{\"type\":\"PlayerReconnected\",\"data\":" + data + "}}";
+        }
+
+        private static string LeftWire(Guid playerId, uint epoch, ulong finalSeq)
+        {
+            return "{\"type\":\"PlayerLeft\",\"data\":{\"player_id\":\""
+                + playerId
+                + "\",\"epoch\":"
+                + epoch
+                + ",\"final_seq\":"
+                + finalSeq
+                + "}}";
+        }
+
+        private static string PlayerJson(
+            Guid id,
+            string name,
+            bool authority,
+            bool ready,
+            uint? epoch,
+            ulong? seq
+        )
+        {
+            string json =
+                "{\"id\":\""
+                + id
+                + "\",\"name\":\""
+                + name
+                + "\",\"is_authority\":"
+                + (authority ? "true" : "false")
+                + ",\"is_ready\":"
+                + (ready ? "true" : "false");
+            if (epoch.HasValue)
+            {
+                json += ",\"epoch\":" + epoch.GetValueOrDefault();
+            }
+
+            if (seq.HasValue)
+            {
+                json += ",\"seq\":" + seq.GetValueOrDefault();
+            }
+
+            return json + "}";
+        }
+    }
+}

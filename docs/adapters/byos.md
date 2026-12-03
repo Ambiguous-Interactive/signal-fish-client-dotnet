@@ -364,7 +364,12 @@ public sealed class ByosHost : MonoBehaviour
 
         if (pollEvent.Kind == PollEventKind.PlayerReconnected)
         {
-            roster.Add(pollEvent.LeftPlayerId);
+            /*
+                Current name/readiness/authority ride the event when the
+                server sends them. Keep the id fallback for older servers.
+            */
+            PlayerInfo? current = pollEvent.PlayerReconnected.Player;
+            roster.Add(current?.Id ?? pollEvent.LeftPlayerId);
             return;
         }
 

@@ -41,6 +41,14 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- `PlayerReconnected` now carries the server's optional current
+  `PlayerInfo` metadata (`PollEvent.PlayerReconnected.Player`), so
+  observers replace a returning member's stale name, readiness, and
+  authority instead of keeping the join-time values. A protocol-v3
+  duplicate reconnect emits no second callback, and a reconnect for an
+  incarnation already ended by `PlayerLeft` is discarded. Mismatched
+  identity, epoch, or sequence frames and v2 frames that expose v3-only
+  fields surface as protocol violations. (#145)
 - Direct session plans now reject unspecified, multicast,
   limited-broadcast, numeric alias, and scoped IPv6 endpoints,
   including IPv4-mapped IPv6 forms, matching the server's

@@ -170,6 +170,8 @@ namespace SignalFish.Client.V3
                     return ApplyPeerStatus(pollEvent.PeerTransportStatus);
                 case PollEventKind.PlayerLeft:
                     return ApplyPlayerLeft(pollEvent.LeftPlayerId);
+                case PollEventKind.PlayerReconnected:
+                    return ApplyPlayerReconnected(pollEvent.PlayerReconnected);
                 case PollEventKind.RoomJoined:
                     /*
                         ICE pre-gather only: the Rust tracker also keeps the
@@ -320,6 +322,44 @@ namespace SignalFish.Client.V3
                 existing.IsAuthority,
                 existing.Initiate,
                 status.Connected
+            );
+            return true;
+        }
+
+        private bool ApplyPlayerReconnected(in PlayerReconnectedMessage reconnected)
+        {
+            /*
+                A returning peer can carry a current name and authority flag.
+                Upsert only peers the authoritative plan already named; a
+                reconnect never invents a session peer.
+            */
+            if (!reconnected.Player.HasValue)
+            {
+                return false;
+            }
+
+            PlayerInfo current = reconnected.Player.GetValueOrDefault();
+            int index = IndexOfPeer(reconnected.PlayerId);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            MeshPeer existing = _peers[index];
+            if (
+                string.Equals(existing.PlayerName, current.Name, StringComparison.Ordinal)
+                && existing.IsAuthority == current.IsAuthority
+            )
+            {
+                return false;
+            }
+
+            _peers[index] = new MeshPeer(
+                existing.PlayerId,
+                current.Name,
+                current.IsAuthority,
+                existing.Initiate,
+                existing.Connected
             );
             return true;
         }

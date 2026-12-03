@@ -127,6 +127,65 @@ namespace SignalFish.Client.Tests.Polling
         }
 
         [Test]
+        public async Task PlayerReconnectedCarriesCurrentRosterMetadata()
+        {
+            (SignalFishPollingClient client, FakeTransport transport, VirtualClock _) =
+                BuildTimed();
+            await ConnectAndAuthenticate(client, transport);
+
+            string peer = "00000000-0000-0000-0000-00000000000b";
+            EnqueueWire(
+                transport,
+                "{\"type\": \"PlayerReconnected\", \"data\": {\"player_id\": \""
+                    + peer
+                    + "\", \"player\": {\"id\": \""
+                    + peer
+                    + "\", \"name\": \"Current Name\", \"is_authority\": true, "
+                    + "\"is_ready\": true}}}"
+            );
+
+            Assert.That(client.Poll(), Is.EqualTo(1));
+            PollEvent reconnected = Single(client);
+            Assert.That(reconnected.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+            Assert.That(reconnected.LeftPlayerId, Is.EqualTo(new Guid(peer)));
+            Assert.That(reconnected.PlayerReconnected.Player.HasValue, Is.True);
+            Assert.That(
+                reconnected.PlayerReconnected.Player!.Value.Name,
+                Is.EqualTo("Current Name")
+            );
+            Assert.That(reconnected.PlayerReconnected.Player.Value.IsAuthority, Is.True);
+            Assert.That(reconnected.PlayerReconnected.Player.Value.IsReady, Is.True);
+        }
+
+        [Test]
+        public async Task DuplicateV3PlayerReconnectedEmitsOneCallback()
+        {
+            (SignalFishPollingClient client, FakeTransport transport, VirtualClock _) =
+                BuildTimed();
+            await JoinV3Room(client, transport);
+
+            string peer = "00000000-0000-0000-0000-00000000000b";
+            string wire =
+                "{\"type\": \"PlayerReconnected\", \"data\": {\"player_id\": \""
+                + peer
+                + "\", \"epoch\": 2, \"player\": {\"id\": \""
+                + peer
+                + "\", \"name\": \"Current Name\", \"is_authority\": false, "
+                + "\"is_ready\": true, \"epoch\": 2, \"seq\": 0}}}";
+            EnqueueWire(transport, wire);
+            Assert.That(client.Poll(), Is.EqualTo(1));
+            Assert.That(Single(client).Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+
+            EnqueueWire(transport, wire);
+            Assert.That(client.Poll(), Is.EqualTo(1), "the duplicate frame is consumed");
+            Assert.That(
+                client.PendingEventCount,
+                Is.EqualTo(0),
+                "the duplicate must not surface a second callback"
+            );
+        }
+
+        [Test]
         public async Task RoomJoinedCarriesMembershipAndRoomSnapshot()
         {
             (SignalFishPollingClient client, FakeTransport transport, VirtualClock _) =

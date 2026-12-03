@@ -161,7 +161,7 @@ advanced inspection (empty for synthetic events).
 | `LobbyStateChanged` | `Lobby` | Lobby/readiness broadcast: state, ready players, all-ready flag. |
 | `PlayerJoined` | `PlayerJoined` | A player joined the room. |
 | `PlayerLeft` | `LeftPlayerId` | A player left the room. |
-| `PlayerReconnected` | `LeftPlayerId` | A player's liveness was restored. |
+| `PlayerReconnected` | `PlayerReconnected` | A player's liveness was restored; carries current name/readiness/authority metadata when the server sends it. |
 | `GameStarting` | `GameStart` | The authority started the game; carries peer connections. |
 | `AuthorityResponse` | `AuthorityResponse` | Authority grant/deny answer. |
 | `AuthorityChanged` | `AuthorityChanged` | The authority moved (new authority + self flag). |
@@ -173,6 +173,12 @@ advanced inspection (empty for synthetic events).
 | `Reconnecting` | `Reconnect` | Async client only: the opt-in policy scheduled an attempt. The polling client is caller-driven and never emits it. |
 | `ReconnectAbandoned` | `Reconnect` | Async client only: the attempt budget ran out; the session ends after it. |
 | `DeliveryReport` | `DeliveryReport` | Per-class delivery accounting + gap report (v3). |
+
+`PlayerReconnected.PlayerReconnected.Player` is `PlayerInfo?`. Replace the
+matching roster entry with it before handling the callback. Older servers omit
+the field; keep the existing entry then. A protocol-v3 duplicate reconnect is
+suppressed and emits no second callback. A reconnect for an incarnation already
+ended by `PlayerLeft` is discarded, so it cannot resurrect a departed member.
 | `RelayStats` | `RelayStats` | Per-interval relay accounting (v3). |
 | `GoingAway` | `GoingAway` | Server draining notice: deadline + optional retry-after. |
 | `SessionPlan` | `SessionPlan` | The per-recipient authoritative session plan (v3). |

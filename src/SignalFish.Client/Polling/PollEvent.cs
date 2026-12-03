@@ -86,9 +86,17 @@ namespace SignalFish.Client.Polling
         /// <summary>
         /// The departed/reconnected player id; meaningful only for
         /// <see cref="PollEventKind.PlayerLeft"/> and
-        /// <see cref="PollEventKind.PlayerReconnected"/>.
+        /// <see cref="PollEventKind.PlayerReconnected"/>. Prefer
+        /// <see cref="PlayerReconnected"/> for the full reconnect payload.
         /// </summary>
         public Guid LeftPlayerId { get; }
+
+        /// <summary>
+        /// The full reconnect payload, including the optional current
+        /// <see cref="PlayerReconnectedMessage.Player"/> metadata; meaningful
+        /// only for <see cref="PollEventKind.PlayerReconnected"/>.
+        /// </summary>
+        public PlayerReconnectedMessage PlayerReconnected { get; }
 
         /// <summary>The peer connection plan; meaningful only for <see cref="PollEventKind.GameStarting"/>.</summary>
         public GameStartingMessage GameStart { get; }
@@ -186,7 +194,8 @@ namespace SignalFish.Client.Polling
             PeerTransportStatusMessage peerTransportStatus,
             IncomingSignalMessage signal,
             ReadOnlyMemory<byte> raw,
-            string? diagnostic
+            string? diagnostic,
+            PlayerReconnectedMessage playerReconnected = default
         )
         {
             Kind = kind;
@@ -203,6 +212,7 @@ namespace SignalFish.Client.Polling
             Lobby = lobby;
             PlayerJoined = playerJoined;
             LeftPlayerId = leftPlayerId;
+            PlayerReconnected = playerReconnected;
             GameStart = gameStart;
             AuthorityResponse = authorityResponse;
             AuthorityChanged = authorityChanged;
@@ -755,7 +765,10 @@ namespace SignalFish.Client.Polling
         }
 
         /// <summary>Creates the player-reconnected event.</summary>
-        internal static PollEvent FromPlayerReconnected(Guid playerId, ReadOnlyMemory<byte> raw)
+        internal static PollEvent FromPlayerReconnected(
+            in PlayerReconnectedMessage payload,
+            ReadOnlyMemory<byte> raw
+        )
         {
             return new PollEvent(
                 PollEventKind.PlayerReconnected,
@@ -771,7 +784,7 @@ namespace SignalFish.Client.Polling
                 default,
                 default,
                 default,
-                playerId,
+                payload.PlayerId,
                 default,
                 default,
                 default,
@@ -788,7 +801,8 @@ namespace SignalFish.Client.Polling
                 default,
                 default,
                 raw,
-                null
+                null,
+                payload
             );
         }
 

@@ -380,6 +380,78 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void PlayerReconnectedUpsertsCurrentPeerMetadata()
+        {
+            MeshSession session = new MeshSession();
+            session.Apply(
+                Plan(
+                    SessionTopology.Mesh,
+                    null,
+                    new[] { Peer(1, true) },
+                    Array.Empty<IceServerInfo>()
+                )
+            );
+            session.Apply(Status(Uuid(1), "webrtc", true));
+
+            PollEvent reconnected = PollEvent.FromPlayerReconnected(
+                new PlayerReconnectedMessage(
+                    Uuid(1),
+                    2,
+                    new PlayerInfo(
+                        Uuid(1),
+                        "Current Name",
+                        isAuthority: true,
+                        isReady: true,
+                        connectedAt: null,
+                        epoch: 2,
+                        seq: 0
+                    )
+                ),
+                default
+            );
+            Assert.That(session.Apply(reconnected), Is.True);
+            MeshPeer peer = PeerOf(session, Uuid(1));
+            Assert.That(peer.PlayerName, Is.EqualTo("Current Name"));
+            Assert.That(peer.IsAuthority, Is.True);
+            Assert.That(peer.Initiate, Is.True, "the plan's offerer role is unchanged");
+            Assert.That(peer.Connected, Is.True, "selected-path liveness is unchanged");
+
+            Assert.That(session.Apply(reconnected), Is.False, "the same metadata is idempotent");
+            Assert.That(
+                session.Apply(
+                    PollEvent.FromPlayerReconnected(
+                        new PlayerReconnectedMessage(Uuid(1), 2, null),
+                        default
+                    )
+                ),
+                Is.False,
+                "legacy metadata never invents or clears peer state"
+            );
+            Assert.That(
+                session.Apply(
+                    PollEvent.FromPlayerReconnected(
+                        new PlayerReconnectedMessage(
+                            Uuid(99),
+                            2,
+                            new PlayerInfo(
+                                Uuid(99),
+                                "Unknown",
+                                false,
+                                false,
+                                null,
+                                epoch: 2,
+                                seq: 0
+                            )
+                        ),
+                        default
+                    )
+                ),
+                Is.False,
+                "an unknown reconnect never invents a session peer"
+            );
+        }
+
+        [Test]
         public void PlayerLeftClearsDepartedHostAndEndpoint()
         {
             MeshSession session = new MeshSession();
