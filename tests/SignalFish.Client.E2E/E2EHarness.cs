@@ -292,10 +292,8 @@ namespace SignalFish.Client.E2E
                 throw new InvalidOperationException($"JoinRoom refused: {send.Refusal}");
             }
 
-            PollEvent joined = await WaitForEventAsync(
-                    client,
-                    e =>
-                        e.Kind == PollEventKind.RoomJoined || e.Kind == PollEventKind.RoomJoinFailed
+            PollEvent joined = await WaitForEventAsync(client, e =>
+                    e.Kind == PollEventKind.RoomJoined || e.Kind == PollEventKind.RoomJoinFailed
                 )
                 .ConfigureAwait(false);
             if (joined.Kind != PollEventKind.RoomJoined)
@@ -332,11 +330,9 @@ namespace SignalFish.Client.E2E
                 throw new InvalidOperationException($"PlayerReady refused: {send.Refusal}");
             }
 
-            PollEvent lobby = await WaitForEventAsync(
-                    client,
-                    e =>
-                        e.Kind == PollEventKind.LobbyStateChanged
-                        && (expectAllReady is null || e.Lobby.AllReady == expectAllReady)
+            PollEvent lobby = await WaitForEventAsync(client, e =>
+                    e.Kind == PollEventKind.LobbyStateChanged
+                    && (expectAllReady is null || e.Lobby.AllReady == expectAllReady)
                 )
                 .ConfigureAwait(false);
             return lobby.Lobby;
@@ -371,11 +367,9 @@ namespace SignalFish.Client.E2E
                 throw new InvalidOperationException($"JoinAsSpectator refused: {send.Refusal}");
             }
 
-            PollEvent joined = await WaitForEventAsync(
-                    client,
-                    e =>
-                        e.Kind == PollEventKind.SpectatorJoined
-                        || e.Kind == PollEventKind.SpectatorJoinFailed
+            PollEvent joined = await WaitForEventAsync(client, e =>
+                    e.Kind == PollEventKind.SpectatorJoined
+                    || e.Kind == PollEventKind.SpectatorJoinFailed
                 )
                 .ConfigureAwait(false);
             if (joined.Kind != PollEventKind.SpectatorJoined)
@@ -582,10 +576,8 @@ namespace SignalFish.Client.E2E
                 throw new InvalidOperationException($"JoinRoom refused: {send.Refusal}");
             }
 
-            PollEvent joined = await WaitForEventAsync(
-                    client,
-                    e =>
-                        e.Kind == PollEventKind.RoomJoined || e.Kind == PollEventKind.RoomJoinFailed
+            PollEvent joined = await WaitForEventAsync(client, e =>
+                    e.Kind == PollEventKind.RoomJoined || e.Kind == PollEventKind.RoomJoinFailed
                 )
                 .ConfigureAwait(false);
             if (joined.Kind != PollEventKind.RoomJoined)
@@ -606,9 +598,8 @@ namespace SignalFish.Client.E2E
             SignalFishPollingClient client
         )
         {
-            PollEvent plan = await WaitForEventAsync(
-                    client,
-                    e => e.Kind == PollEventKind.SessionPlan
+            PollEvent plan = await WaitForEventAsync(client, e =>
+                    e.Kind == PollEventKind.SessionPlan
                 )
                 .ConfigureAwait(false);
             return plan.SessionPlan;

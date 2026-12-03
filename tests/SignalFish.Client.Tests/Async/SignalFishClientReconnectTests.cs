@@ -158,14 +158,11 @@ namespace SignalFish.Client.Tests.Async
 
             first.FailPendingReceive(4003);
 
-            List<PollEvent> drained = await DrainUntilEndAsync(
-                client,
-                clock =>
-                {
-                    clock.Advance(1);
-                    return Task.Delay(1);
-                }
-            );
+            List<PollEvent> drained = await DrainUntilEndAsync(client, clock =>
+            {
+                clock.Advance(1);
+                return Task.Delay(1);
+            });
 
             List<PollEventKind> kinds = drained.ConvertAll(delivered => delivered.Kind);
             Assert.That(
@@ -812,14 +809,11 @@ namespace SignalFish.Client.Tests.Async
         /// </summary>
         private async Task<List<PollEvent>> DrainToEndAsync(SignalFishClient client)
         {
-            return await DrainUntilEndAsync(
-                client,
-                clock =>
-                {
-                    clock.Advance(1);
-                    return Task.Delay(1);
-                }
-            );
+            return await DrainUntilEndAsync(client, clock =>
+            {
+                clock.Advance(1);
+                return Task.Delay(1);
+            });
         }
 
         private async Task<List<PollEvent>> DrainUntilEndAsync(

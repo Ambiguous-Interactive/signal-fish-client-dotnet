@@ -81,10 +81,9 @@ namespace SignalFish.Client.Tests
                 there is no unit-testable seam for it here, and the
                 Unity lane pins its compilation, not the value.
             */
-            string informational =
-                typeof(SignalFishClientInfo)
-                    .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-                    ?.InformationalVersion
+            string informational = typeof(SignalFishClientInfo)
+                .Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                ?.InformationalVersion
                 ?? SignalFishClientInfo.SdkVersion;
 
             Assert.That(

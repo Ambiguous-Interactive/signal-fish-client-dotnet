@@ -843,8 +843,7 @@ namespace SignalFish.Client.Adapters.Ngo
 
         private void BroadcastJoinCode(SignalFishClient client)
         {
-            string joinCode =
-                _relayJoinCode
+            string joinCode = _relayJoinCode
                 ?? throw new InvalidOperationException("No relay join code was allocated.");
             Span<byte> scratch = stackalloc byte[RelayJoinCodeEnvelope.MaxEnvelopeLength];
             if (!RelayJoinCodeEnvelope.TryWrite(joinCode, scratch, out int written))
@@ -1102,8 +1101,8 @@ namespace SignalFish.Client.Adapters.Ngo
 
         private static Guid[] PlayerIds(RoomSnapshot snapshot)
         {
-            IReadOnlyList<PlayerInfo> players =
-                snapshot.CurrentPlayers ?? Array.Empty<PlayerInfo>();
+            IReadOnlyList<PlayerInfo> players = snapshot.CurrentPlayers
+                ?? Array.Empty<PlayerInfo>();
             Guid[] ids = new Guid[players.Count];
             for (int i = 0; i < players.Count; i++)
             {

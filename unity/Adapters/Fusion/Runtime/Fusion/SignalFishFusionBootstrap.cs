@@ -997,8 +997,7 @@ namespace SignalFish.Client.Adapters.Fusion
 
             if (started.IsFaulted)
             {
-                Exception inner =
-                    started.Exception?.GetBaseException()
+                Exception inner = started.Exception?.GetBaseException()
                     ?? new InvalidOperationException("The Fusion start failed.");
                 return "The Fusion start failed: " + inner.Message + ".";
             }

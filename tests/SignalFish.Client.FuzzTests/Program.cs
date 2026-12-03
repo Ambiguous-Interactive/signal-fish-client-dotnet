@@ -188,8 +188,7 @@ namespace SignalFish.Client.FuzzTests
                 {
                     try
                     {
-                        string dir =
-                            Environment.GetEnvironmentVariable("SIGNALFISH_FUZZ_CRASH_DIR")
+                        string dir = Environment.GetEnvironmentVariable("SIGNALFISH_FUZZ_CRASH_DIR")
                             ?? Directory.GetCurrentDirectory();
                         Directory.CreateDirectory(dir);
                         string path = Path.Combine(

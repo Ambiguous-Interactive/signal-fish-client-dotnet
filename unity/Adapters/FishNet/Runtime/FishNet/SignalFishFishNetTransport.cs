@@ -485,8 +485,8 @@ namespace SignalFish.Client.Adapters.FishNet
                     UnityEngine.Debug.LogError(
                         $"[SignalFishFishNetTransport] MaxFrameBytes ({_maxFrameBytes}) must exceed the adapter wire reserve ({AdapterMtu.WireReserve}); the connection cannot start."
                     );
-                    StartupError =
-                        StartupError ?? "MaxFrameBytes is below the adapter wire reserve";
+                    StartupError = StartupError
+                        ?? "MaxFrameBytes is below the adapter wire reserve";
                     return false;
                 }
 

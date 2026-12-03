@@ -77,9 +77,8 @@ namespace SignalFish.Client.E2E
                 sender identity attached, and vice versa.
             */
             Assert.That(E2EHarness.SendRelayPayload(alice, @"{""n"": 1}").Accepted, Is.True);
-            PollEvent bobReceived = await E2EHarness.WaitForEventAsync(
-                bob,
-                e => e.Kind == PollEventKind.GameData
+            PollEvent bobReceived = await E2EHarness.WaitForEventAsync(bob, e =>
+                e.Kind == PollEventKind.GameData
             );
             Assert.That(bobReceived.GameData.FromPlayer, Is.EqualTo(aliceSeat.PlayerId));
             Assert.That(
@@ -89,9 +88,8 @@ namespace SignalFish.Client.E2E
             );
 
             Assert.That(E2EHarness.SendRelayPayload(bob, @"{""n"": 2}").Accepted, Is.True);
-            PollEvent aliceReceived = await E2EHarness.WaitForEventAsync(
-                alice,
-                e => e.Kind == PollEventKind.GameData
+            PollEvent aliceReceived = await E2EHarness.WaitForEventAsync(alice, e =>
+                e.Kind == PollEventKind.GameData
             );
             Assert.That(aliceReceived.GameData.FromPlayer, Is.EqualTo(bobSeat.PlayerId));
 
@@ -118,9 +116,8 @@ namespace SignalFish.Client.E2E
                 v2.SendAuthenticate(new AuthenticateMessage(appId: "e2e-dotnet-app")).Accepted,
                 Is.True
             );
-            PollEvent v2Info = await E2EHarness.WaitForEventAsync(
-                v2,
-                e => e.Kind == PollEventKind.ProtocolInfo
+            PollEvent v2Info = await E2EHarness.WaitForEventAsync(v2, e =>
+                e.Kind == PollEventKind.ProtocolInfo
             );
             Assert.That(v2Info.ProtocolInfo.ProtocolVersion, Is.Null);
             Assert.That(v2.Snapshot.NegotiatedProtocolVersion, Is.Null);
@@ -140,9 +137,8 @@ namespace SignalFish.Client.E2E
             );
             Assert.That(send.Accepted, Is.True);
             await E2EHarness.WaitForEventAsync(v3, e => e.Kind == PollEventKind.Authenticated);
-            PollEvent v3Info = await E2EHarness.WaitForEventAsync(
-                v3,
-                e => e.Kind == PollEventKind.ProtocolInfo
+            PollEvent v3Info = await E2EHarness.WaitForEventAsync(v3, e =>
+                e.Kind == PollEventKind.ProtocolInfo
             );
             Assert.That(v3Info.ProtocolInfo.ProtocolVersion, Is.EqualTo(3u));
             Assert.That(
@@ -259,9 +255,8 @@ namespace SignalFish.Client.E2E
                 TakeMatching's non-async walk is the drain: the ref-struct
                 enumerator must not cross an await (C# 12).
             */
-            PollEvent? violation = E2EHarness.TakeMatching(
-                bob,
-                e => e.Kind == PollEventKind.ProtocolViolation
+            PollEvent? violation = E2EHarness.TakeMatching(bob, e =>
+                e.Kind == PollEventKind.ProtocolViolation
             );
             Assert.That(
                 violation.HasValue,
@@ -322,9 +317,8 @@ namespace SignalFish.Client.E2E
 
                 byte[] payload = { 0x01, 0x02, 0xfe };
                 Assert.That(alice.SendBinaryGameData(payload).Accepted, Is.True);
-                PollEvent received = await E2EHarness.WaitForEventAsync(
-                    bob,
-                    e => e.Kind == PollEventKind.GameData
+                PollEvent received = await E2EHarness.WaitForEventAsync(bob, e =>
+                    e.Kind == PollEventKind.GameData
                 );
                 Assert.That(received.GameData.FromPlayer, Is.EqualTo(aliceSeat.PlayerId));
                 Assert.That(received.GameData.Class, Is.EqualTo(GameDataClass.Reliable));
@@ -333,16 +327,14 @@ namespace SignalFish.Client.E2E
                 Assert.That(received.GameData.Payload.ToArray(), Is.EqualTo(payload));
 
                 Assert.That(bob.SendBinaryGameData(payload).Accepted, Is.True);
-                PollEvent echoed = await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e => e.Kind == PollEventKind.GameData
+                PollEvent echoed = await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.GameData
                 );
                 Assert.That(echoed.GameData.FromPlayer, Is.EqualTo(bobSeat.PlayerId));
                 Assert.That(echoed.GameData.Payload.ToArray(), Is.EqualTo(payload));
 
-                PollEvent? violation = E2EHarness.TakeMatching(
-                    bob,
-                    e => e.Kind == PollEventKind.ProtocolViolation
+                PollEvent? violation = E2EHarness.TakeMatching(bob, e =>
+                    e.Kind == PollEventKind.ProtocolViolation
                 );
                 Assert.That(
                     violation.HasValue,
@@ -381,9 +373,8 @@ namespace SignalFish.Client.E2E
             Assert.That(final.AllReady, Is.True);
 
             Assert.That(alice.SendStartGame().Accepted, Is.True);
-            PollEvent aliceStart = await E2EHarness.WaitForEventAsync(
-                alice,
-                e => e.Kind == PollEventKind.GameStarting
+            PollEvent aliceStart = await E2EHarness.WaitForEventAsync(alice, e =>
+                e.Kind == PollEventKind.GameStarting
             );
 
             /*
@@ -427,9 +418,8 @@ namespace SignalFish.Client.E2E
             await E2EHarness.SetReadyAsync(bob, expectAllReady: true);
 
             Assert.That(bob.SendStartGame().Accepted, Is.True);
-            PollEvent forbidden = await E2EHarness.WaitForEventAsync(
-                bob,
-                e => e.Kind == PollEventKind.ServerError
+            PollEvent forbidden = await E2EHarness.WaitForEventAsync(bob, e =>
+                e.Kind == PollEventKind.ServerError
             );
             Assert.That(forbidden.Failure.ErrorCode, Is.EqualTo("GAME_START_FORBIDDEN"));
 
@@ -450,9 +440,8 @@ namespace SignalFish.Client.E2E
             await E2EHarness.SetReadyAsync(carol, expectAllReady: false);
 
             Assert.That(carol.SendStartGame().Accepted, Is.True);
-            PollEvent notReady = await E2EHarness.WaitForEventAsync(
-                carol,
-                e => e.Kind == PollEventKind.ServerError
+            PollEvent notReady = await E2EHarness.WaitForEventAsync(carol, e =>
+                e.Kind == PollEventKind.ServerError
             );
             Assert.That(notReady.Failure.ErrorCode, Is.EqualTo("GAME_START_NOT_READY"));
 
@@ -490,9 +479,8 @@ namespace SignalFish.Client.E2E
             */
             await E2EHarness.JoinRoomAsync(bob, gameName, "bob", roomCode: roomCode);
             Assert.That(alice.SendStartGame().Accepted, Is.True);
-            PollEvent notReady = await E2EHarness.WaitForEventAsync(
-                alice,
-                e => e.Kind == PollEventKind.ServerError
+            PollEvent notReady = await E2EHarness.WaitForEventAsync(alice, e =>
+                e.Kind == PollEventKind.ServerError
             );
             Assert.That(notReady.Failure.ErrorCode, Is.EqualTo("GAME_START_NOT_READY"));
 
@@ -525,9 +513,8 @@ namespace SignalFish.Client.E2E
 
             CommandSend bobJoin = bob.SendJoinRoom(new JoinRoomMessage(gameName, "bob", roomCode));
             Assert.That(bobJoin.Accepted, Is.True);
-            PollEvent full = await E2EHarness.WaitForEventAsync(
-                bob,
-                e => e.Kind == PollEventKind.RoomJoinFailed
+            PollEvent full = await E2EHarness.WaitForEventAsync(bob, e =>
+                e.Kind == PollEventKind.RoomJoinFailed
             );
             Assert.That(full.Failure.ErrorCode, Is.EqualTo("ROOM_FULL"));
 
@@ -542,9 +529,8 @@ namespace SignalFish.Client.E2E
                 new JoinRoomMessage(gameName, "dave", joinOnlyCode).AsJoinOnly()
             );
             Assert.That(daveJoinOnly.Accepted, Is.True);
-            PollEvent notFound = await E2EHarness.WaitForEventAsync(
-                dave,
-                e => e.Kind == PollEventKind.RoomJoinFailed
+            PollEvent notFound = await E2EHarness.WaitForEventAsync(dave, e =>
+                e.Kind == PollEventKind.RoomJoinFailed
             );
             Assert.That(notFound.Failure.ErrorCode, Is.EqualTo("ROOM_NOT_FOUND"));
 
@@ -560,9 +546,8 @@ namespace SignalFish.Client.E2E
                 new JoinAsSpectatorMessage(gameName, missingCode, "carol")
             );
             Assert.That(carolSpectate.Accepted, Is.True);
-            PollEvent missing = await E2EHarness.WaitForEventAsync(
-                carol,
-                e => e.Kind == PollEventKind.SpectatorJoinFailed
+            PollEvent missing = await E2EHarness.WaitForEventAsync(carol, e =>
+                e.Kind == PollEventKind.SpectatorJoinFailed
             );
             Assert.That(missing.Failure.ErrorCode, Is.EqualTo("ROOM_NOT_FOUND"));
 
@@ -599,9 +584,8 @@ namespace SignalFish.Client.E2E
                 new JoinAsSpectatorMessage(gameName, alice.Snapshot.RoomCode!, "watcher")
             );
             Assert.That(bare.Accepted, Is.True);
-            PollEvent required = await E2EHarness.WaitForEventAsync(
-                watcher,
-                e => e.Kind == PollEventKind.SpectatorJoinFailed
+            PollEvent required = await E2EHarness.WaitForEventAsync(watcher, e =>
+                e.Kind == PollEventKind.SpectatorJoinFailed
             );
             Assert.That(required.Failure.ErrorCode, Is.EqualTo("PASSWORD_REQUIRED"));
 
@@ -615,9 +599,8 @@ namespace SignalFish.Client.E2E
                 )
             );
             Assert.That(wrong.Accepted, Is.True);
-            PollEvent indistinct = await E2EHarness.WaitForEventAsync(
-                watcher,
-                e => e.Kind == PollEventKind.SpectatorJoinFailed
+            PollEvent indistinct = await E2EHarness.WaitForEventAsync(watcher, e =>
+                e.Kind == PollEventKind.SpectatorJoinFailed
             );
             Assert.That(indistinct.Failure.ErrorCode, Is.EqualTo("PASSWORD_REQUIRED"));
 
@@ -679,11 +662,9 @@ namespace SignalFish.Client.E2E
             Assert.That(aliceRelease.AuthorityChanged.AuthorityPlayer, Is.Null);
             Assert.That(aliceRelease.AuthorityChanged.YouAreAuthority, Is.False);
             Assert.That(alice.Snapshot.IsAuthority, Is.False);
-            await E2EHarness.WaitForEventAsync(
-                bob,
-                e =>
-                    e.Kind == PollEventKind.AuthorityChanged
-                    && e.AuthorityChanged.AuthorityPlayer is null
+            await E2EHarness.WaitForEventAsync(bob, e =>
+                e.Kind == PollEventKind.AuthorityChanged
+                && e.AuthorityChanged.AuthorityPlayer is null
             );
             Assert.That(bob.Snapshot.IsAuthority, Is.False);
 
@@ -708,11 +689,9 @@ namespace SignalFish.Client.E2E
             await E2EHarness.SetReadyAsync(alice);
             await E2EHarness.SetReadyAsync(bob, expectAllReady: true);
             Assert.That(alice.SendStartGame().Accepted, Is.True);
-            PollEvent aliceRefused = await E2EHarness.WaitForEventAsync(
-                alice,
-                e =>
-                    e.Kind == PollEventKind.ServerError
-                    && e.Failure.ErrorCode is "GAME_START_FORBIDDEN" or "GAME_START_NOT_READY"
+            PollEvent aliceRefused = await E2EHarness.WaitForEventAsync(alice, e =>
+                e.Kind == PollEventKind.ServerError
+                && e.Failure.ErrorCode is "GAME_START_FORBIDDEN" or "GAME_START_NOT_READY"
             );
             Assert.That(aliceRefused.Failure.ErrorCode, Is.EqualTo("GAME_START_FORBIDDEN"));
 
@@ -775,9 +754,8 @@ namespace SignalFish.Client.E2E
                 E2EHarness.SendRelayPayload(bob, @"{""after"": ""idle""}").Accepted,
                 Is.True
             );
-            PollEvent received = await E2EHarness.WaitForEventAsync(
-                alice,
-                e => e.Kind == PollEventKind.GameData
+            PollEvent received = await E2EHarness.WaitForEventAsync(alice, e =>
+                e.Kind == PollEventKind.GameData
             );
             Assert.That(
                 E2EHarness.PayloadJsonEquals(
@@ -936,9 +914,8 @@ namespace SignalFish.Client.E2E
                     E2EHarness.SendRelayPayload(alice, @"{""dir"": ""out""}").Accepted,
                     Is.True
                 );
-                PollEvent received = await E2EHarness.WaitForEventAsync(
-                    bob,
-                    e => e.Kind == PollEventKind.GameData
+                PollEvent received = await E2EHarness.WaitForEventAsync(bob, e =>
+                    e.Kind == PollEventKind.GameData
                 );
                 Assert.That(received.GameData.FromPlayer, Is.EqualTo(aliceSeat.PlayerId));
                 Assert.That(

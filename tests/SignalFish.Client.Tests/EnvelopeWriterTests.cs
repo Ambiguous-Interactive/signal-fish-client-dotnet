@@ -446,10 +446,8 @@ namespace SignalFish.Client.Tests
                 supportsAuthority: true
             );
 
-            AssertRoundTrips(
-                MessageKind.JoinRoom,
-                message,
-                static (w, m) => EnvelopeWriter.WriteJoinRoom(w, in m)
+            AssertRoundTrips(MessageKind.JoinRoom, message, static (w, m) =>
+                EnvelopeWriter.WriteJoinRoom(w, in m)
             );
 
             Assert.That(
@@ -495,10 +493,8 @@ namespace SignalFish.Client.Tests
                 password: "s3cret!"
             );
 
-            AssertRoundTrips(
-                MessageKind.JoinRoom,
-                message,
-                static (w, m) => EnvelopeWriter.WriteJoinRoom(w, in m)
+            AssertRoundTrips(MessageKind.JoinRoom, message, static (w, m) =>
+                EnvelopeWriter.WriteJoinRoom(w, in m)
             );
         }
 
@@ -553,10 +549,8 @@ namespace SignalFish.Client.Tests
                 password: "s3cret!"
             ).AsJoinOnly();
 
-            AssertRoundTrips(
-                MessageKind.JoinRoom,
-                message,
-                static (w, m) => EnvelopeWriter.WriteJoinRoom(w, in m)
+            AssertRoundTrips(MessageKind.JoinRoom, message, static (w, m) =>
+                EnvelopeWriter.WriteJoinRoom(w, in m)
             );
         }
 
@@ -616,10 +610,8 @@ namespace SignalFish.Client.Tests
                 )
             );
 
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                join,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, join, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
 
             Assert.That(
@@ -643,10 +635,8 @@ namespace SignalFish.Client.Tests
                 password: "s3cret!"
             );
 
-            AssertRoundTrips(
-                MessageKind.JoinAsSpectator,
-                message,
-                static (w, m) => EnvelopeWriter.WriteJoinAsSpectator(w, in m)
+            AssertRoundTrips(MessageKind.JoinAsSpectator, message, static (w, m) =>
+                EnvelopeWriter.WriteJoinAsSpectator(w, in m)
             );
 
             Assert.That(
@@ -670,15 +660,11 @@ namespace SignalFish.Client.Tests
                 RoomOperationCommand.SetRoomAccess(null)
             );
 
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                seal,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, seal, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                reopen,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, reopen, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
 
             string reopenJson = Encoding.UTF8.GetString(Written(MessageKind.RoomOperation, reopen));
@@ -770,20 +756,14 @@ namespace SignalFish.Client.Tests
                 RoomOperationCommand.JoinAsSpectator(new JoinAsSpectatorMessage("g", "ABC123", "S"))
             );
 
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                join,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, join, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                reconnect,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, reconnect, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
-            AssertRoundTrips(
-                MessageKind.RoomOperation,
-                spectator,
-                static (w, m) => EnvelopeWriter.WriteRoomOperation(w, in m)
+            AssertRoundTrips(MessageKind.RoomOperation, spectator, static (w, m) =>
+                EnvelopeWriter.WriteRoomOperation(w, in m)
             );
 
             Assert.That(
@@ -1473,11 +1453,8 @@ namespace SignalFish.Client.Tests
                         supportedTopologies: OptionalArray(data, "supported_topologies"),
                         requestedCapabilities: OptionalArray(data, "requested_capabilities")
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.Authenticate,
-                        message,
-                        w => EnvelopeWriter.WriteAuthenticate(w, in message)
+                    return new FixtureMessage(wire, MessageKind.Authenticate, message, w =>
+                        EnvelopeWriter.WriteAuthenticate(w, in message)
                     );
                 }
 
@@ -1496,11 +1473,8 @@ namespace SignalFish.Client.Tests
                     {
                         message = message.AsJoinOnly();
                     }
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.JoinRoom,
-                        message,
-                        w => EnvelopeWriter.WriteJoinRoom(w, in message)
+                    return new FixtureMessage(wire, MessageKind.JoinRoom, message, w =>
+                        EnvelopeWriter.WriteJoinRoom(w, in message)
                     );
                 }
 
@@ -1514,11 +1488,8 @@ namespace SignalFish.Client.Tests
                             : GameDataClass.Reliable,
                         key.GetValueOrDefault()
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.GameData,
-                        message,
-                        w => EnvelopeWriter.WriteGameData(w, in message)
+                    return new FixtureMessage(wire, MessageKind.GameData, message, w =>
+                        EnvelopeWriter.WriteGameData(w, in message)
                     );
                 }
 
@@ -1527,11 +1498,8 @@ namespace SignalFish.Client.Tests
                     AuthorityRequestMessage message = new AuthorityRequestMessage(
                         data.GetProperty("become_authority").GetBoolean()
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.AuthorityRequest,
-                        message,
-                        w => EnvelopeWriter.WriteAuthorityRequest(w, in message)
+                    return new FixtureMessage(wire, MessageKind.AuthorityRequest, message, w =>
+                        EnvelopeWriter.WriteAuthorityRequest(w, in message)
                     );
                 }
 
@@ -1540,11 +1508,8 @@ namespace SignalFish.Client.Tests
                     ProvideConnectionInfoMessage message = new ProvideConnectionInfoMessage(
                         RawProperty(root, "data", "connection_info")
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.ProvideConnectionInfo,
-                        message,
-                        w => EnvelopeWriter.WriteProvideConnectionInfo(w, in message)
+                    return new FixtureMessage(wire, MessageKind.ProvideConnectionInfo, message, w =>
+                        EnvelopeWriter.WriteProvideConnectionInfo(w, in message)
                     );
                 }
 
@@ -1555,11 +1520,8 @@ namespace SignalFish.Client.Tests
                         data.GetProperty("room_id").GetString()!,
                         data.GetProperty("auth_token").GetString()!
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.Reconnect,
-                        message,
-                        w => EnvelopeWriter.WriteReconnect(w, in message)
+                    return new FixtureMessage(wire, MessageKind.Reconnect, message, w =>
+                        EnvelopeWriter.WriteReconnect(w, in message)
                     );
                 }
 
@@ -1570,11 +1532,8 @@ namespace SignalFish.Client.Tests
                         data.GetProperty("room_code").GetString()!,
                         data.GetProperty("spectator_name").GetString()!
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.JoinAsSpectator,
-                        message,
-                        w => EnvelopeWriter.WriteJoinAsSpectator(w, in message)
+                    return new FixtureMessage(wire, MessageKind.JoinAsSpectator, message, w =>
+                        EnvelopeWriter.WriteJoinAsSpectator(w, in message)
                     );
                 }
 
@@ -1596,11 +1555,8 @@ namespace SignalFish.Client.Tests
                         data.GetProperty("operation_id").GetString()!,
                         command
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.RoomOperation,
-                        message,
-                        w => EnvelopeWriter.WriteRoomOperation(w, in message)
+                    return new FixtureMessage(wire, MessageKind.RoomOperation, message, w =>
+                        EnvelopeWriter.WriteRoomOperation(w, in message)
                     );
                 }
 
@@ -1611,11 +1567,8 @@ namespace SignalFish.Client.Tests
                         data.GetProperty("generation").GetString()!,
                         RawProperty(root, "data", "signal")
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.Signal,
-                        message,
-                        w => EnvelopeWriter.WriteSignal(w, in message)
+                    return new FixtureMessage(wire, MessageKind.Signal, message, w =>
+                        EnvelopeWriter.WriteSignal(w, in message)
                     );
                 }
 
@@ -1625,11 +1578,8 @@ namespace SignalFish.Client.Tests
                         data.GetProperty("transport").GetString()!,
                         data.GetProperty("connected").GetBoolean()
                     );
-                    return new FixtureMessage(
-                        wire,
-                        MessageKind.TransportStatus,
-                        message,
-                        w => EnvelopeWriter.WriteTransportStatus(w, in message)
+                    return new FixtureMessage(wire, MessageKind.TransportStatus, message, w =>
+                        EnvelopeWriter.WriteTransportStatus(w, in message)
                     );
                 }
 

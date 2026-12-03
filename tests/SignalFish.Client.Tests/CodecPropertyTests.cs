@@ -110,26 +110,23 @@ namespace SignalFish.Client.Tests
         [Test]
         public void MaterializeWriteArbitraryStringIdentity()
         {
-            Prop.ForAll(
-                    Arb.From(TextGen),
-                    value =>
+            Prop.ForAll(Arb.From(TextGen), value =>
+                {
+                    byte[] rendered = RenderString(value);
+                    JsonScanner scanner = new JsonScanner(rendered);
+                    DecodeError err = scanner.ScanStringRaw(out Range raw, out bool hasEscapes);
+                    (int offset, int length) = raw.GetOffsetAndLength(rendered.Length);
+                    if (err != default(DecodeError) || offset != 0 || length != rendered.Length)
                     {
-                        byte[] rendered = RenderString(value);
-                        JsonScanner scanner = new JsonScanner(rendered);
-                        DecodeError err = scanner.ScanStringRaw(out Range raw, out bool hasEscapes);
-                        (int offset, int length) = raw.GetOffsetAndLength(rendered.Length);
-                        if (err != default(DecodeError) || offset != 0 || length != rendered.Length)
-                        {
-                            return false;
-                        }
-
-                        string materialized = JsonScanner.MaterializeString(
-                            rendered.AsSpan(1, length - 2),
-                            hasEscapes
-                        );
-                        return materialized == value;
+                        return false;
                     }
-                )
+
+                    string materialized = JsonScanner.MaterializeString(
+                        rendered.AsSpan(1, length - 2),
+                        hasEscapes
+                    );
+                    return materialized == value;
+                })
                 .Check(PropertyConfig(400));
         }
 
@@ -138,23 +135,18 @@ namespace SignalFish.Client.Tests
         [Test]
         public void ScanRenderedValueIsByteStable()
         {
-            Prop.ForAll(
-                    Arb.From(AnyJson),
-                    value =>
-                    {
-                        byte[] rendered = RenderValue(value);
-                        JsonScanner scanner = new JsonScanner(rendered);
-                        DecodeError err = scanner.ScanValueRaw(
-                            1,
-                            EnvelopeReader.MaxDepth,
-                            out Range raw
-                        );
-                        (int offset, int length) = raw.GetOffsetAndLength(rendered.Length);
-                        return err == default(DecodeError)
-                            && offset == 0
-                            && length == rendered.Length;
-                    }
-                )
+            Prop.ForAll(Arb.From(AnyJson), value =>
+                {
+                    byte[] rendered = RenderValue(value);
+                    JsonScanner scanner = new JsonScanner(rendered);
+                    DecodeError err = scanner.ScanValueRaw(
+                        1,
+                        EnvelopeReader.MaxDepth,
+                        out Range raw
+                    );
+                    (int offset, int length) = raw.GetOffsetAndLength(rendered.Length);
+                    return err == default(DecodeError) && offset == 0 && length == rendered.Length;
+                })
                 .Check(PropertyConfig(250));
         }
 
@@ -163,9 +155,8 @@ namespace SignalFish.Client.Tests
         [Test]
         public void DecodeArbitraryBytesNeverThrows()
         {
-            Prop.ForAll(
-                    Arb.From(Gen.ArrayOf(Gen.Elements(BytePool))),
-                    bytes => DecodeIsTotal(bytes)
+            Prop.ForAll(Arb.From(Gen.ArrayOf(Gen.Elements(BytePool))), bytes =>
+                    DecodeIsTotal(bytes)
                 )
                 .Check(PropertyConfig(1000));
         }
@@ -193,47 +184,40 @@ namespace SignalFish.Client.Tests
         [Test]
         public void DecodeKnownTypeArbitraryObjectPayloadRoutes()
         {
-            Prop.ForAll(
-                    Arb.From(KnownKindGen),
-                    Arb.From(AnyObject),
-                    (kind, payload) =>
-                    {
-                        string? wireName = MessageKindNames.ToWireName(kind);
-                        byte[] data = RenderValue(payload);
-                        byte[] frame = ComposeEnvelope(Encoding.ASCII.GetBytes(wireName!), data);
-                        EnvelopeEvent ev = EnvelopeReader.Decode(frame);
-                        return ev.Kind == EnvelopeEventKind.Message
-                            && ev.Message == kind
-                            && ev.Error == default(DecodeError)
-                            && ev.TypeText is null
-                            && ev.Data.Span.SequenceEqual(data);
-                    }
-                )
+            Prop.ForAll(Arb.From(KnownKindGen), Arb.From(AnyObject), (kind, payload) =>
+                {
+                    string? wireName = MessageKindNames.ToWireName(kind);
+                    byte[] data = RenderValue(payload);
+                    byte[] frame = ComposeEnvelope(Encoding.ASCII.GetBytes(wireName!), data);
+                    EnvelopeEvent ev = EnvelopeReader.Decode(frame);
+                    return ev.Kind == EnvelopeEventKind.Message
+                        && ev.Message == kind
+                        && ev.Error == default(DecodeError)
+                        && ev.TypeText is null
+                        && ev.Data.Span.SequenceEqual(data);
+                })
                 .Check(PropertyConfig(150));
         }
 
         [Test]
         public void DecodeUnknownTypeSurfacesForwardCompatibleEvent()
         {
-            Prop.ForAll(
-                    Arb.From(TextGen),
-                    typeName =>
-                    {
-                        ArrayBufferWriter<byte> buffer = new ArrayBufferWriter<byte>();
-                        JsonWriter writer = new JsonWriter(buffer);
-                        writer.WriteBytes(OpenEnvelopeNoQuote);
-                        writer.WriteString("Zz" + typeName);
-                        writer.WriteByte((byte)'}');
-                        writer.Flush();
-                        byte[] frame = buffer.WrittenSpan.ToArray();
-                        EnvelopeEvent ev = EnvelopeReader.Decode(frame);
-                        return ev.Kind == EnvelopeEventKind.UnknownMessage
-                            && ev.Message == default(MessageKind)
-                            && ev.Error == default(DecodeError)
-                            && ev.TypeText == "Zz" + typeName
-                            && ev.Data.IsEmpty;
-                    }
-                )
+            Prop.ForAll(Arb.From(TextGen), typeName =>
+                {
+                    ArrayBufferWriter<byte> buffer = new ArrayBufferWriter<byte>();
+                    JsonWriter writer = new JsonWriter(buffer);
+                    writer.WriteBytes(OpenEnvelopeNoQuote);
+                    writer.WriteString("Zz" + typeName);
+                    writer.WriteByte((byte)'}');
+                    writer.Flush();
+                    byte[] frame = buffer.WrittenSpan.ToArray();
+                    EnvelopeEvent ev = EnvelopeReader.Decode(frame);
+                    return ev.Kind == EnvelopeEventKind.UnknownMessage
+                        && ev.Message == default(MessageKind)
+                        && ev.Error == default(DecodeError)
+                        && ev.TypeText == "Zz" + typeName
+                        && ev.Data.IsEmpty;
+                })
                 .Check(PropertyConfig(150));
         }
 
