@@ -139,6 +139,7 @@ types themselves:
 | `ReconnectStatus` | `Attempt`, `BackoffMilliseconds`, `LastReason?` | `Reconnecting`, `ReconnectAbandoned` |
 | `LobbyStateChangedMessage` | `LobbyState`, `ReadyPlayers`, `AllReady` | `LobbyStateChanged` |
 | `PlayerJoinedMessage` | `Player` (`PlayerInfo`: `Id`, `Name`, `IsAuthority`, `IsReady`, `ConnectedAt?`, `Epoch?`, `Seq?`) | `PlayerJoined` |
+| `PlayerReconnectedMessage` | `PlayerId`, `Epoch?`, `Player?` (`PlayerInfo` current name/readiness/authority; older servers omit it) | `PlayerReconnected` |
 | `GameStartingMessage` | `PeerConnections` (`PeerConnection`: `PlayerId`, `PlayerName`, `IsAuthority`, `RelayType`, `ConnectionInfo?` — a five-variant union: `direct`, `unity_relay`, `relay`, `webrtc`, `custom`; only a variant's own fields are populated) | `GameStarting` |
 | `AuthorityResponseMessage` | `Granted`, `Reason?` | `AuthorityResponse` |
 | `AuthorityChangedMessage` | `AuthorityPlayer?`, `YouAreAuthority` | `AuthorityChanged` |
@@ -153,6 +154,13 @@ types themselves:
 | `NewPeerMessage` | `PeerId` | `NewPeer` |
 | `PeerTransportStatusMessage` | `PeerId`, `Transport`, `Connected` | `PeerTransportStatus` |
 | `IncomingSignalMessage` | `From`, `Generation`, `Signal` (verbatim, as UTF-8 bytes) | `Signal` |
+
+A protocol-v3 duplicate `PlayerReconnected` is suppressed before the event
+queue, so consumers see one callback per incarnation. A reconnect for an
+incarnation already ended by `PlayerLeft` is discarded, so a delayed duplicate
+cannot resurrect a departed member. Apply `PlayerReconnected.Player` to your
+roster before handling the callback; keep the existing entry when the server
+omits it.
 
 A `SessionPlan` Direct endpoint rejects unspecified, multicast,
 limited-broadcast, numeric alias, and scoped IPv6 spellings, including

@@ -91,6 +91,14 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal const int MaxTotalPendingGaps = 1024;
 
+        /// <summary>
+        /// Maximum distinct player ids whose terminal reconnect incarnation is
+        /// retained against a delayed duplicate. A fresh join clears that
+        /// player's entry, and a full room baseline clears the map, so the
+        /// realistic window is one room stay.
+        /// </summary>
+        internal const int MaxRetiredReconnectPlayers = 1024;
+
         private static readonly IComparer<DeliveryGap> GapFromSeqComparer =
             Comparer<DeliveryGap>.Create(CompareGapByFromSeq);
 
@@ -101,6 +109,12 @@ namespace SignalFish.Client.V3
         internal int ReportFullSortPasses { get; private set; }
 
         internal int RetirementGapVisits { get; private set; }
+
+        internal int RetiredReconnectCount => _retiredReconnectEpochs.Count;
+
+        internal int RetiredReconnectOrderCount => _retiredReconnectOrder.Count;
+
+        internal bool RetiredReconnectOverflowed => _retiredReconnectOverflow;
 
         private readonly bool _protocolV3;
 
@@ -116,6 +130,16 @@ namespace SignalFish.Client.V3
 
         private readonly Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> _pendingGaps =
             new Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>>();
+
+        private readonly Dictionary<Guid, uint> _retiredReconnectEpochs =
+            new Dictionary<Guid, uint>();
+
+        private readonly LinkedList<Guid> _retiredReconnectOrder = new LinkedList<Guid>();
+
+        private readonly Dictionary<Guid, LinkedListNode<Guid>> _retiredReconnectNodes =
+            new Dictionary<Guid, LinkedListNode<Guid>>();
+
+        private bool _retiredReconnectOverflow;
 
         private DeliveryGap? _unadvisedUnsupportedGap;
 
@@ -145,6 +169,10 @@ namespace SignalFish.Client.V3
             _staleSenders.Clear();
             _departedSenders.Clear();
             _pendingGaps.Clear();
+            _retiredReconnectEpochs.Clear();
+            _retiredReconnectOrder.Clear();
+            _retiredReconnectNodes.Clear();
+            _retiredReconnectOverflow = false;
             _unadvisedUnsupportedGap = null;
         }
 
@@ -367,13 +395,24 @@ namespace SignalFish.Client.V3
         /// </summary>
         public bool NotePlayerJoined(in SenderBaseline player, out string? diagnostic)
         {
-            return NoteEpoch(
+            bool accepted = NoteEpoch(
                 player.PlayerId,
                 player.Epoch,
                 player.Seq,
                 "PlayerJoined",
                 out diagnostic
             );
+            if (accepted)
+            {
+                /*
+                    A fresh join starts a new incarnation for this id. An
+                    earlier terminal incarnation must not fence it, even when
+                    the server resets the epoch.
+                */
+                ClearRetiredReconnect(player.PlayerId);
+            }
+
+            return accepted;
         }
 
         /// <summary>
@@ -384,6 +423,47 @@ namespace SignalFish.Client.V3
         {
             ulong? seq = epoch.HasValue ? (ulong?)0UL : null;
             return NoteEpoch(playerId, epoch, seq, "PlayerReconnected", out diagnostic);
+        }
+
+        /// <summary>
+        /// Whether a protocol-v3 reconnect repeats the sender's current or
+        /// already-announced incarnation. Call before
+        /// <see cref="NotePlayerReconnected"/> so an exact repeat cannot
+        /// surface a second callback.
+        /// </summary>
+        public bool IsDuplicateReconnect(Guid playerId, uint? epoch)
+        {
+            if (!_protocolV3 || !epoch.HasValue)
+            {
+                return false;
+            }
+
+            uint candidate = epoch.GetValueOrDefault();
+            return (
+                    _senders.TryGetValue(playerId, out SenderProgress progress)
+                    && progress.Epoch == candidate
+                ) || AnnouncedContains(playerId, candidate);
+        }
+
+        /// <summary>
+        /// Whether a reconnect names an incarnation already ended by a
+        /// terminal <c>PlayerLeft</c>. A delayed duplicate must not resurrect
+        /// the roster entry.
+        /// </summary>
+        public bool IsRetiredReconnect(Guid playerId, uint? epoch)
+        {
+            if (!_protocolV3 || !epoch.HasValue)
+            {
+                return false;
+            }
+
+            if (_retiredReconnectOverflow)
+            {
+                return true;
+            }
+
+            return _retiredReconnectEpochs.TryGetValue(playerId, out uint retiredEpoch)
+                && epoch.GetValueOrDefault() <= retiredEpoch;
         }
 
         /// <summary>
@@ -530,6 +610,7 @@ namespace SignalFish.Client.V3
 
             _departedSenders[(playerId, leftEpoch)] = leftFinalSeq;
             _staleSenders.Add(playerId);
+            RetireReconnectIncarnation(playerId, leftEpoch);
             return TryRetireDeparted(playerId, leftEpoch, out diagnostic);
         }
 
@@ -1604,6 +1685,54 @@ namespace SignalFish.Client.V3
 
             diagnostic = null;
             return true;
+        }
+
+        private void RetireReconnectIncarnation(Guid playerId, uint epoch)
+        {
+            if (_retiredReconnectOverflow)
+            {
+                return;
+            }
+
+            if (_retiredReconnectEpochs.TryGetValue(playerId, out uint existing))
+            {
+                if (epoch > existing)
+                {
+                    _retiredReconnectEpochs[playerId] = epoch;
+                }
+
+                return;
+            }
+
+            if (_retiredReconnectEpochs.Count >= MaxRetiredReconnectPlayers)
+            {
+                /*
+                    The fence is full. Evicting an old watermark could let its
+                    delayed reconnect resurrect a departed seat, so fail closed
+                    instead: suppress every reconnect until an authoritative
+                    room baseline or exit rebuilds the fence.
+                */
+                _retiredReconnectOverflow = true;
+                _retiredReconnectEpochs.Clear();
+                _retiredReconnectOrder.Clear();
+                _retiredReconnectNodes.Clear();
+                return;
+            }
+
+            _retiredReconnectEpochs[playerId] = epoch;
+            _retiredReconnectNodes[playerId] = _retiredReconnectOrder.AddLast(playerId);
+        }
+
+        private void ClearRetiredReconnect(Guid playerId)
+        {
+            if (
+                _retiredReconnectEpochs.Remove(playerId)
+                && _retiredReconnectNodes.TryGetValue(playerId, out LinkedListNode<Guid>? node)
+            )
+            {
+                _retiredReconnectOrder.Remove(node);
+                _retiredReconnectNodes.Remove(playerId);
+            }
         }
 
         private bool TryRetireDeparted(Guid playerId, uint epoch, out string? diagnostic)

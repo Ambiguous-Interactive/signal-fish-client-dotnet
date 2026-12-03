@@ -316,6 +316,18 @@ namespace SignalFish.Client.V3
             );
         }
 
+        /// <summary>Whether a v3 reconnect repeats the current incarnation.</summary>
+        internal bool IsDuplicateReconnect(Guid playerId, uint? epoch)
+        {
+            return _engine.IsDuplicateReconnect(playerId, epoch);
+        }
+
+        /// <summary>Whether a reconnect names an incarnation already ended by a leave.</summary>
+        internal bool IsRetiredReconnect(Guid playerId, uint? epoch)
+        {
+            return _engine.IsRetiredReconnect(playerId, epoch);
+        }
+
         /// <summary>
         /// Feeds one GameData stamp; <paramref name="disposition"/> says
         /// whether the payload reaches the application. While quarantined,

@@ -880,16 +880,31 @@ namespace SignalFish.Client.Protocol
         /// <summary>Gets the delivery epoch the seat resumed on (null when the frame omits it).</summary>
         public uint? Epoch { get; }
 
+        /// <summary>
+        /// Gets the returning player's current metadata when the server sent
+        /// it. Older servers and terminal repair notifications omit it.
+        /// </summary>
+        public PlayerInfo? Player { get; }
+
         /// <summary>Initializes a new <see cref="PlayerReconnectedMessage"/> payload.</summary>
         public PlayerReconnectedMessage(Guid playerId, uint? epoch = null)
         {
             PlayerId = playerId;
             Epoch = epoch;
+            Player = null;
+        }
+
+        /// <summary>Initializes a payload with the optional current player metadata.</summary>
+        public PlayerReconnectedMessage(Guid playerId, uint? epoch, PlayerInfo? player)
+        {
+            PlayerId = playerId;
+            Epoch = epoch;
+            Player = player;
         }
 
         /// <inheritdoc />
         public bool Equals(PlayerReconnectedMessage other) =>
-            PlayerId == other.PlayerId && Epoch == other.Epoch;
+            PlayerId == other.PlayerId && Epoch == other.Epoch && Player == other.Player;
 
         /// <inheritdoc />
         public override bool Equals(object? obj) =>
@@ -901,6 +916,7 @@ namespace SignalFish.Client.Protocol
             HashCode hash = default;
             hash.Add(PlayerId);
             hash.Add(Epoch);
+            hash.Add(Player);
             return hash.ToHashCode();
         }
 
@@ -934,8 +950,10 @@ namespace SignalFish.Client.Protocol
 
             Guid playerId = default;
             uint? epoch = null;
-            bool playerSeen = false;
+            PlayerInfo? player = null;
+            bool playerIdSeen = false;
             bool epochSeen = false;
+            bool metadataSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -947,12 +965,12 @@ namespace SignalFish.Client.Protocol
 
                 if (scanner.KeyIs(keyRaw, "player_id"))
                 {
-                    if (playerSeen || !scanner.TryReadGuid(valueRaw, out playerId))
+                    if (playerIdSeen || !scanner.TryReadGuid(valueRaw, out playerId))
                     {
                         return false;
                     }
 
-                    playerSeen = true;
+                    playerIdSeen = true;
                 }
                 else if (scanner.KeyIs(keyRaw, "epoch"))
                 {
@@ -975,16 +993,43 @@ namespace SignalFish.Client.Protocol
                         epoch = epochValue;
                     }
                 }
+                else if (scanner.KeyIs(keyRaw, "player"))
+                {
+                    if (metadataSeen)
+                    {
+                        return false;
+                    }
+
+                    metadataSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        player = null;
+                    }
+                    else if (
+                        !JsonScanner.TryReadObjectSlice(
+                            data,
+                            valueRaw,
+                            out ReadOnlyMemory<byte> slice
+                        ) || !PlayerInfo.TryDecode(slice, out PlayerInfo decoded)
+                    )
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        player = decoded;
+                    }
+                }
 
                 state = scanner.EndMember();
             }
 
-            if (state != JsonMemberState.EndObject || !playerSeen)
+            if (state != JsonMemberState.EndObject || !playerIdSeen)
             {
                 return false;
             }
 
-            message = new PlayerReconnectedMessage(playerId, epoch);
+            message = new PlayerReconnectedMessage(playerId, epoch, player);
             return true;
         }
     }
