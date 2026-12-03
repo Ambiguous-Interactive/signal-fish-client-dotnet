@@ -1,5 +1,11 @@
 # Weekly dependency updates, grouped so one PR bumps a whole group at once.
 # Dependabot runs on its own schedule; PR CI time is unaffected.
+#
+# .config/dotnet-tools.json rides the NuGet group. Tool-version bumps can
+# change formatting policy (CSharpier) or the API-compat major, so a grouped
+# PR must run `dotnet tool restore`, `dotnet tool run csharpier -- format .`,
+# and `scripts/check-api-compat.ps1` before merge. A CSharpier failure means
+# the tracked C# tree needs the new formatter pass, not a package revert.
 
 version: 2
 updates:
