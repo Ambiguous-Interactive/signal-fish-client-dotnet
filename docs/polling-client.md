@@ -173,18 +173,18 @@ advanced inspection (empty for synthetic events).
 | `Reconnecting` | `Reconnect` | Async client only: the opt-in policy scheduled an attempt. The polling client is caller-driven and never emits it. |
 | `ReconnectAbandoned` | `Reconnect` | Async client only: the attempt budget ran out; the session ends after it. |
 | `DeliveryReport` | `DeliveryReport` | Per-class delivery accounting + gap report (v3). |
-
-`PlayerReconnected.PlayerReconnected.Player` is `PlayerInfo?`. Replace the
-matching roster entry with it before handling the callback. Older servers omit
-the field; keep the existing entry then. A protocol-v3 duplicate reconnect is
-suppressed and emits no second callback. A reconnect for an incarnation already
-ended by `PlayerLeft` is discarded, so it cannot resurrect a departed member.
 | `RelayStats` | `RelayStats` | Per-interval relay accounting (v3). |
 | `GoingAway` | `GoingAway` | Server draining notice: deadline + optional retry-after. |
 | `SessionPlan` | `SessionPlan` | The per-recipient authoritative session plan (v3). |
 | `NewPeer` | `NewPeer` | An additive WebRTC peer directive (v3). |
 | `PeerTransportStatus` | `PeerTransportStatus` | A peer's reported data-path transport state (v3). |
 | `Signal` | `Signal` | A peer's verbatim WebRTC signal relay (v3). |
+
+`PlayerReconnected.PlayerReconnected.Player` is `PlayerInfo?`. Replace the
+matching roster entry with it before handling the callback. Older servers omit
+the field; keep the existing entry then. A protocol-v3 duplicate reconnect is
+suppressed and emits no second callback. A reconnect for an incarnation already
+ended by `PlayerLeft` is discarded, so it cannot resurrect a departed member.
 
 `PollEventKind.None` exists only so the enum default is not an event; do
 not branch on it (it is marked `[Obsolete]`, so comparing against it

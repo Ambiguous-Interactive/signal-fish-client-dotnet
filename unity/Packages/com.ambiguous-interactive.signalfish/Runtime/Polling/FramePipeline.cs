@@ -718,15 +718,27 @@ namespace SignalFish.Client.Polling
                         return null;
                     }
 
-                    bool duplicateReconnect = gate.IsDuplicateReconnect(
-                        playerReconnected.PlayerId,
-                        playerReconnected.Epoch
-                    );
+                    if (
+                        gate.IsDuplicateReconnect(
+                            playerReconnected.PlayerId,
+                            playerReconnected.Epoch
+                        )
+                    )
+                    {
+                        /*
+                            An exact repeat of the current incarnation is
+                            inert. Returning before the gate note keeps a
+                            delayed duplicate from tripping the stale-sender
+                            violation after a newer incarnation announced.
+                        */
+                        return null;
+                    }
+
                     verdict = gate.NotePlayerReconnected(
                         playerReconnected.PlayerId,
                         playerReconnected.Epoch
                     );
-                    if (verdict.Suppress || duplicateReconnect)
+                    if (verdict.Suppress)
                     {
                         return null;
                     }

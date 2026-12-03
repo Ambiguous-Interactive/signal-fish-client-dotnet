@@ -93,12 +93,12 @@ namespace SignalFish.Client.V3
         internal const int MaxTotalPendingGaps = 1024;
 
         /// <summary>
-        /// Maximum terminal reconnect incarnations retained against a delayed
-        /// duplicate. The server assigns increasing epochs, and a full room
-        /// baseline clears the fence, so one room stay is the realistic
-        /// window.
+        /// Maximum distinct player ids whose terminal reconnect incarnation is
+        /// retained against a delayed duplicate. A fresh join clears that
+        /// player's entry, and a full room baseline clears the map, so the
+        /// realistic window is one room stay.
         /// </summary>
-        internal const int MaxRetiredReconnectIncarnations = 64;
+        internal const int MaxRetiredReconnectPlayers = 1024;
 
         private static readonly IComparer<DeliveryGap> GapFromSeqComparer =
             Comparer<DeliveryGap>.Create(CompareGapByFromSeq);
@@ -126,8 +126,10 @@ namespace SignalFish.Client.V3
         private readonly Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> _pendingGaps =
             new Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>>();
 
-        private readonly Queue<(Guid PlayerId, uint Epoch)> _retiredReconnectIncarnations =
-            new Queue<(Guid PlayerId, uint Epoch)>();
+        private readonly Dictionary<Guid, uint> _retiredReconnectEpochs =
+            new Dictionary<Guid, uint>();
+
+        private readonly Queue<Guid> _retiredReconnectOrder = new Queue<Guid>();
 
         private DeliveryGap? _unadvisedUnsupportedGap;
 
@@ -157,7 +159,8 @@ namespace SignalFish.Client.V3
             _staleSenders.Clear();
             _departedSenders.Clear();
             _pendingGaps.Clear();
-            _retiredReconnectIncarnations.Clear();
+            _retiredReconnectEpochs.Clear();
+            _retiredReconnectOrder.Clear();
             _unadvisedUnsupportedGap = null;
         }
 
@@ -380,13 +383,24 @@ namespace SignalFish.Client.V3
         /// </summary>
         public bool NotePlayerJoined(in SenderBaseline player, out string? diagnostic)
         {
-            return NoteEpoch(
+            bool accepted = NoteEpoch(
                 player.PlayerId,
                 player.Epoch,
                 player.Seq,
                 "PlayerJoined",
                 out diagnostic
             );
+            if (accepted)
+            {
+                /*
+                    A fresh join starts a new incarnation for this id. An
+                    earlier terminal incarnation must not fence it, even when
+                    the server resets the epoch.
+                */
+                ClearRetiredReconnect(player.PlayerId);
+            }
+
+            return accepted;
         }
 
         /// <summary>
@@ -431,8 +445,8 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
-            (Guid PlayerId, uint Epoch) key = (playerId, epoch.GetValueOrDefault());
-            return _retiredReconnectIncarnations.Contains(key);
+            return _retiredReconnectEpochs.TryGetValue(playerId, out uint retiredEpoch)
+                && epoch.GetValueOrDefault() <= retiredEpoch;
         }
 
         /// <summary>
@@ -1658,17 +1672,30 @@ namespace SignalFish.Client.V3
 
         private void RetireReconnectIncarnation(Guid playerId, uint epoch)
         {
-            (Guid PlayerId, uint Epoch) key = (playerId, epoch);
-            if (_retiredReconnectIncarnations.Contains(key))
+            if (_retiredReconnectEpochs.TryGetValue(playerId, out uint existing))
             {
+                if (epoch > existing)
+                {
+                    _retiredReconnectEpochs[playerId] = epoch;
+                }
+
                 return;
             }
 
-            _retiredReconnectIncarnations.Enqueue(key);
-            while (_retiredReconnectIncarnations.Count > MaxRetiredReconnectIncarnations)
+            while (_retiredReconnectEpochs.Count >= MaxRetiredReconnectPlayers)
             {
-                _retiredReconnectIncarnations.Dequeue();
+                Guid oldest = _retiredReconnectOrder.Dequeue();
+                _retiredReconnectEpochs.Remove(oldest);
             }
+
+            _retiredReconnectEpochs[playerId] = epoch;
+            _retiredReconnectOrder.Enqueue(playerId);
+        }
+
+        private void ClearRetiredReconnect(Guid playerId)
+        {
+            // The order queue may retain the id; eviction skips removed entries.
+            _retiredReconnectEpochs.Remove(playerId);
         }
 
         private bool TryRetireDeparted(Guid playerId, uint epoch, out string? diagnostic)

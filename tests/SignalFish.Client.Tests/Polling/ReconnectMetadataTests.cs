@@ -1,6 +1,7 @@
 namespace SignalFish.Client.Tests.Polling
 {
     using System;
+    using System.Collections.Generic;
     using System.Text;
     using NUnit.Framework;
     using SignalFish.Client.Core;
@@ -350,6 +351,118 @@ namespace SignalFish.Client.Tests.Polling
         }
 
         [Test]
+        public void V3FreshJoinClearsTheRetiredFenceForAReusedPlayerId()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            Assert.That(
+                Translate(
+                    ReconnectedWire(
+                        Peer,
+                        epoch: 2,
+                        playerJson: PlayerJson(Peer, "old", false, false, 2, 0)
+                    ),
+                    gate,
+                    machine
+                ).HasEvent,
+                Is.True
+            );
+            Assert.That(
+                Translate(LeftWire(Peer, epoch: 2, finalSeq: 0), gate, machine).HasEvent,
+                Is.True
+            );
+            Assert.That(gate.IsRetiredReconnect(Peer, 2), Is.True);
+
+            GateVerdict join = gate.NotePlayerJoined(
+                new PlayerInfo(
+                    Peer,
+                    "fresh",
+                    isAuthority: false,
+                    isReady: false,
+                    connectedAt: null,
+                    epoch: 3,
+                    seq: 0
+                )
+            );
+            Assert.That(join.Diagnostic, Is.Null);
+            Assert.That(
+                gate.IsRetiredReconnect(Peer, 2),
+                Is.False,
+                "a fresh join starts a new incarnation for a reused id"
+            );
+        }
+
+        [Test]
+        public void V3ManyDepartedPlayersDoNotEvictAnEarlierTerminalFence()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            Assert.That(gate.OnProtocolInfo(3, JsonFormats, out _), Is.True);
+
+            List<PlayerInfo> players = new List<PlayerInfo>();
+            for (int index = 0; index < 65; index++)
+            {
+                players.Add(
+                    new PlayerInfo(
+                        PlayerId(index + 1),
+                        "player",
+                        isAuthority: false,
+                        isReady: false,
+                        connectedAt: null,
+                        epoch: 1,
+                        seq: 0
+                    )
+                );
+            }
+
+            Assert.That(gate.RebaselineSnapshot(players).Diagnostic, Is.Null);
+            foreach (PlayerInfo player in players)
+            {
+                GateVerdict left = gate.NotePlayerLeft(player.Id, 1, 0);
+                Assert.That(left.Diagnostic, Is.Null);
+            }
+
+            Assert.That(
+                gate.IsRetiredReconnect(players[0].Id, 1),
+                Is.True,
+                "65 later departures must not evict an earlier terminal incarnation"
+            );
+        }
+
+        [Test]
+        public void V3DelayedDuplicateAfterANewerAnnouncementEmitsNoViolation()
+        {
+            (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
+            string epochTwo = ReconnectedWire(
+                Peer,
+                epoch: 2,
+                playerJson: PlayerJson(Peer, "two", false, false, 2, 0)
+            );
+            Assert.That(Translate(epochTwo, gate, machine).HasEvent, Is.True);
+
+            string data =
+                "{\"type\":\"GameData\",\"data\":{\"from_player\":\""
+                + Peer
+                + "\",\"data\":{\"tick\":1},\"seq\":1,\"epoch\":2}}";
+            FrameTranslation dataFrame = Translate(data, gate, machine);
+            Assert.That(dataFrame.HasEvent, Is.True);
+            Assert.That(dataFrame.Event.Kind, Is.EqualTo(PollEventKind.GameData));
+
+            string epochThree = ReconnectedWire(
+                Peer,
+                epoch: 3,
+                playerJson: PlayerJson(Peer, "three", false, false, 3, 0)
+            );
+            Assert.That(Translate(epochThree, gate, machine).HasEvent, Is.True);
+
+            FrameTranslation delayed = Translate(epochTwo, gate, machine);
+            Assert.That(delayed.HasEvent, Is.False);
+            Assert.That(
+                delayed.HasViolation,
+                Is.False,
+                "a delayed duplicate must not quarantine the room"
+            );
+        }
+
+        [Test]
         public void V3AuthoritativeBaselineClearsTheRetiredFence()
         {
             (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
@@ -427,6 +540,14 @@ namespace SignalFish.Client.Tests.Polling
             );
             Assert.That(verdict.Diagnostic, Is.Null);
             return (gate, new SignalFishStateMachine());
+        }
+
+        private static Guid PlayerId(int index)
+        {
+            return new Guid(
+                "00000000-0000-0000-0000-"
+                    + index.ToString("D12", System.Globalization.CultureInfo.InvariantCulture)
+            );
         }
 
         private static ReadOnlyMemory<byte> Bytes(string value)
