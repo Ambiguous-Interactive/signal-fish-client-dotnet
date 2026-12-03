@@ -218,19 +218,15 @@ namespace SignalFish.Client.E2E
                     bob.SendTransportStatus(new TransportStatusMessage("webrtc", true)).Accepted,
                     Is.True
                 );
-                await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e =>
-                        e.Kind == PollEventKind.PeerTransportStatus
-                        && e.PeerTransportStatus.PeerId == bobSeat.PlayerId
-                        && e.PeerTransportStatus.Connected
+                await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.PeerTransportStatus
+                    && e.PeerTransportStatus.PeerId == bobSeat.PlayerId
+                    && e.PeerTransportStatus.Connected
                 );
-                await E2EHarness.WaitForEventAsync(
-                    bob,
-                    e =>
-                        e.Kind == PollEventKind.PeerTransportStatus
-                        && e.PeerTransportStatus.PeerId == aliceSeat.PlayerId
-                        && e.PeerTransportStatus.Connected
+                await E2EHarness.WaitForEventAsync(bob, e =>
+                    e.Kind == PollEventKind.PeerTransportStatus
+                    && e.PeerTransportStatus.PeerId == aliceSeat.PlayerId
+                    && e.PeerTransportStatus.Connected
                 );
 
                 /*
@@ -242,20 +238,17 @@ namespace SignalFish.Client.E2E
                     bob.SendTransportStatus(new TransportStatusMessage("webrtc", false)).Accepted,
                     Is.True
                 );
-                await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e =>
-                        e.Kind == PollEventKind.PeerTransportStatus
-                        && e.PeerTransportStatus.PeerId == bobSeat.PlayerId
-                        && !e.PeerTransportStatus.Connected
+                await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.PeerTransportStatus
+                    && e.PeerTransportStatus.PeerId == bobSeat.PlayerId
+                    && !e.PeerTransportStatus.Connected
                 );
                 Assert.That(
                     E2EHarness.SendRelayPayload(bob, @"{""after"": ""fallback""}").Accepted,
                     Is.True
                 );
-                PollEvent relayed = await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e => e.Kind == PollEventKind.GameData
+                PollEvent relayed = await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.GameData
                 );
                 Assert.That(relayed.GameData.FromPlayer, Is.EqualTo(bobSeat.PlayerId));
                 Assert.That(
@@ -557,9 +550,8 @@ namespace SignalFish.Client.E2E
                     E2EHarness.SendRelayPayload(carol, @"{""after"": ""failover""}").Accepted,
                     Is.True
                 );
-                PollEvent relayed = await E2EHarness.WaitForEventAsync(
-                    bob,
-                    e => e.Kind == PollEventKind.GameData
+                PollEvent relayed = await E2EHarness.WaitForEventAsync(bob, e =>
+                    e.Kind == PollEventKind.GameData
                 );
                 Assert.That(relayed.GameData.FromPlayer, Is.EqualTo(carolSeat.PlayerId));
 
@@ -665,9 +657,8 @@ namespace SignalFish.Client.E2E
             string expectedSignalJson
         )
         {
-            PollEvent signal = await E2EHarness.WaitForEventAsync(
-                recipient,
-                e => e.Kind == PollEventKind.Signal && e.Signal.From == from
+            PollEvent signal = await E2EHarness.WaitForEventAsync(recipient, e =>
+                e.Kind == PollEventKind.Signal && e.Signal.From == from
             );
             Assert.That(signal.Signal.Generation, Is.EqualTo(generation));
             Assert.That(

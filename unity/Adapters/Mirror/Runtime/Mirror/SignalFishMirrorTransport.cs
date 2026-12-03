@@ -571,8 +571,8 @@ namespace SignalFish.Client.Adapters.Mirror
                     UnityEngine.Debug.LogError(
                         $"[SignalFishMirrorTransport] MaxFrameBytes ({_maxFrameBytes}) must exceed the adapter wire reserve ({AdapterMtu.WireReserve}); the server side cannot start."
                     );
-                    StartupError =
-                        StartupError ?? "MaxFrameBytes is below the adapter wire reserve";
+                    StartupError = StartupError
+                        ?? "MaxFrameBytes is below the adapter wire reserve";
                     return;
                 }
 

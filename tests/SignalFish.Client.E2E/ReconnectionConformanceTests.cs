@@ -82,8 +82,7 @@ namespace SignalFish.Client.E2E
                     roomCode: bobSeat.RoomCode
                 );
 
-                string wireToken =
-                    bob.Snapshot.ReconnectionToken
+                string wireToken = bob.Snapshot.ReconnectionToken
                     ?? throw new InvalidOperationException(
                         "a v3 RoomJoined must carry the reconnection token"
                     );
@@ -103,9 +102,8 @@ namespace SignalFish.Client.E2E
                     reconnection record is registered, so the reclaim below
                     cannot race the registration.
                 */
-                await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e => e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
+                await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
                 );
 
                 Assert.That(
@@ -137,11 +135,9 @@ namespace SignalFish.Client.E2E
                         it splits the setup so the anchor is polled between
                         every handshake (see AnchorOptions).
                     */
-                    await E2EHarness.WaitForEventAsync(
-                        alice,
-                        e =>
-                            e.Kind == PollEventKind.PlayerJoined
-                            && e.PlayerJoined.Player.Id == carolSeat.PlayerId
+                    await E2EHarness.WaitForEventAsync(alice, e =>
+                        e.Kind == PollEventKind.PlayerJoined
+                        && e.PlayerJoined.Player.Id == carolSeat.PlayerId
                     );
 
                     SignalFishPollingClient bob2 = await E2EHarness.ConnectV3ClientAsync(
@@ -160,11 +156,9 @@ namespace SignalFish.Client.E2E
                             ).Accepted,
                             Is.True
                         );
-                        PollEvent reconnected = await E2EHarness.WaitForEventAsync(
-                            bob2,
-                            e =>
-                                e.Kind == PollEventKind.Reconnected
-                                || e.Kind == PollEventKind.ReconnectionFailed
+                        PollEvent reconnected = await E2EHarness.WaitForEventAsync(bob2, e =>
+                            e.Kind == PollEventKind.Reconnected
+                            || e.Kind == PollEventKind.ReconnectionFailed
                         );
                         Assert.That(
                             reconnected.Kind,
@@ -174,8 +168,7 @@ namespace SignalFish.Client.E2E
                         );
                         Assert.That(reconnected.Membership, Is.EqualTo(bobSeat));
 
-                        string rotated =
-                            bob2.Snapshot.ReconnectionToken
+                        string rotated = bob2.Snapshot.ReconnectionToken
                             ?? throw new InvalidOperationException(
                                 "every successful reclaim rotates in a fresh token"
                             );
@@ -201,11 +194,9 @@ namespace SignalFish.Client.E2E
                             "the reclaim must carry the current roster — carol joined during the gap"
                         );
 
-                        PollEvent bobReconnected = await E2EHarness.WaitForEventAsync(
-                            alice,
-                            e =>
-                                e.Kind == PollEventKind.PlayerReconnected
-                                && e.LeftPlayerId == bobSeat.PlayerId
+                        PollEvent bobReconnected = await E2EHarness.WaitForEventAsync(alice, e =>
+                            e.Kind == PollEventKind.PlayerReconnected
+                            && e.LeftPlayerId == bobSeat.PlayerId
                         );
                         PlayerInfo bobSnapshot = default;
                         foreach (PlayerInfo player in reconnected.Snapshot.CurrentPlayers)
@@ -246,9 +237,8 @@ namespace SignalFish.Client.E2E
                             E2EHarness.SendRelayPayload(alice, @"{""phase"": ""live""}").Accepted,
                             Is.True
                         );
-                        PollEvent live = await E2EHarness.WaitForEventAsync(
-                            bob2,
-                            e => e.Kind == PollEventKind.GameData
+                        PollEvent live = await E2EHarness.WaitForEventAsync(bob2, e =>
+                            e.Kind == PollEventKind.GameData
                         );
                         Assert.That(
                             E2EHarness.PayloadJsonEquals(
@@ -308,17 +298,15 @@ namespace SignalFish.Client.E2E
                     "alice",
                     roomCode: bobSeat.RoomCode
                 );
-                string wireToken =
-                    bob.Snapshot.ReconnectionToken
+                string wireToken = bob.Snapshot.ReconnectionToken
                     ?? throw new InvalidOperationException(
                         "a v3 RoomJoined must carry the reconnection token"
                     );
 
                 await firstProxy.DisposeAsync();
                 await E2EHarness.WaitForEventAsync(bob, e => e.Kind == PollEventKind.Disconnected);
-                await E2EHarness.WaitForEventAsync(
-                    alice,
-                    e => e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
+                await E2EHarness.WaitForEventAsync(alice, e =>
+                    e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
                 );
 
                 /*
@@ -344,11 +332,9 @@ namespace SignalFish.Client.E2E
                         ).Accepted,
                         Is.True
                     );
-                    PollEvent firstReclaim = await E2EHarness.WaitForEventAsync(
-                        bob2,
-                        e =>
-                            e.Kind == PollEventKind.Reconnected
-                            || e.Kind == PollEventKind.ReconnectionFailed
+                    PollEvent firstReclaim = await E2EHarness.WaitForEventAsync(bob2, e =>
+                        e.Kind == PollEventKind.Reconnected
+                        || e.Kind == PollEventKind.ReconnectionFailed
                     );
                     Assert.That(
                         firstReclaim.Kind,
@@ -358,8 +344,7 @@ namespace SignalFish.Client.E2E
                     );
                     Assert.That(firstReclaim.Membership, Is.EqualTo(bobSeat));
 
-                    string rotated =
-                        bob2.Snapshot.ReconnectionToken
+                    string rotated = bob2.Snapshot.ReconnectionToken
                         ?? throw new InvalidOperationException(
                             "every successful reclaim rotates in a fresh token"
                         );
@@ -374,22 +359,17 @@ namespace SignalFish.Client.E2E
                         keeps it fed before the re-drop and its
                         PlayerLeft wait (see AnchorOptions).
                     */
-                    await E2EHarness.WaitForEventAsync(
-                        alice,
-                        e =>
-                            e.Kind == PollEventKind.PlayerReconnected
-                            && e.LeftPlayerId == bobSeat.PlayerId
+                    await E2EHarness.WaitForEventAsync(alice, e =>
+                        e.Kind == PollEventKind.PlayerReconnected
+                        && e.LeftPlayerId == bobSeat.PlayerId
                     );
 
                     await secondProxy.DisposeAsync();
-                    await E2EHarness.WaitForEventAsync(
-                        bob2,
-                        e => e.Kind == PollEventKind.Disconnected
+                    await E2EHarness.WaitForEventAsync(bob2, e =>
+                        e.Kind == PollEventKind.Disconnected
                     );
-                    await E2EHarness.WaitForEventAsync(
-                        alice,
-                        e =>
-                            e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
+                    await E2EHarness.WaitForEventAsync(alice, e =>
+                        e.Kind == PollEventKind.PlayerLeft && e.LeftPlayerId == bobSeat.PlayerId
                     );
 
                     SignalFishPollingClient bob3 = await E2EHarness.ConnectV3ClientAsync(
@@ -408,11 +388,9 @@ namespace SignalFish.Client.E2E
                             ).Accepted,
                             Is.True
                         );
-                        PollEvent rejection = await E2EHarness.WaitForEventAsync(
-                            bob3,
-                            e =>
-                                e.Kind == PollEventKind.Reconnected
-                                || e.Kind == PollEventKind.ReconnectionFailed
+                        PollEvent rejection = await E2EHarness.WaitForEventAsync(bob3, e =>
+                            e.Kind == PollEventKind.Reconnected
+                            || e.Kind == PollEventKind.ReconnectionFailed
                         );
                         Assert.That(
                             rejection.Kind,
@@ -434,11 +412,9 @@ namespace SignalFish.Client.E2E
                             ).Accepted,
                             Is.True
                         );
-                        PollEvent secondReclaim = await E2EHarness.WaitForEventAsync(
-                            bob3,
-                            e =>
-                                e.Kind == PollEventKind.Reconnected
-                                || e.Kind == PollEventKind.ReconnectionFailed
+                        PollEvent secondReclaim = await E2EHarness.WaitForEventAsync(bob3, e =>
+                            e.Kind == PollEventKind.Reconnected
+                            || e.Kind == PollEventKind.ReconnectionFailed
                         );
                         Assert.That(
                             secondReclaim.Kind,

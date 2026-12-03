@@ -148,15 +148,11 @@ namespace SignalFish.Client.E2E
                     _upstreams.Add(upstream);
                 }
 
-                Task toServer = PumpAsync(
-                    downstream.GetStream(),
-                    upstream.GetStream(),
-                    () => ClientToServerBlocked
+                Task toServer = PumpAsync(downstream.GetStream(), upstream.GetStream(), () =>
+                    ClientToServerBlocked
                 );
-                Task toClient = PumpAsync(
-                    upstream.GetStream(),
-                    downstream.GetStream(),
-                    () => ServerToClientBlocked
+                Task toClient = PumpAsync(upstream.GetStream(), downstream.GetStream(), () =>
+                    ServerToClientBlocked
                 );
                 await Task.WhenAll(toServer, toClient).ConfigureAwait(false);
             }
