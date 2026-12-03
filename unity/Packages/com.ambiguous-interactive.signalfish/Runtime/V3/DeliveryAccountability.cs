@@ -111,6 +111,12 @@ namespace SignalFish.Client.V3
 
         internal int RetirementGapVisits { get; private set; }
 
+        internal int RetiredReconnectCount => _retiredReconnectEpochs.Count;
+
+        internal int RetiredReconnectOrderCount => _retiredReconnectOrder.Count;
+
+        internal bool RetiredReconnectOverflowed => _retiredReconnectOverflow;
+
         private readonly bool _protocolV3;
 
         private Dictionary<Guid, SenderProgress> _senders = new Dictionary<Guid, SenderProgress>();
@@ -133,6 +139,8 @@ namespace SignalFish.Client.V3
 
         private readonly Dictionary<Guid, LinkedListNode<Guid>> _retiredReconnectNodes =
             new Dictionary<Guid, LinkedListNode<Guid>>();
+
+        private bool _retiredReconnectOverflow;
 
         private DeliveryGap? _unadvisedUnsupportedGap;
 
@@ -165,6 +173,7 @@ namespace SignalFish.Client.V3
             _retiredReconnectEpochs.Clear();
             _retiredReconnectOrder.Clear();
             _retiredReconnectNodes.Clear();
+            _retiredReconnectOverflow = false;
             _unadvisedUnsupportedGap = null;
         }
 
@@ -447,6 +456,11 @@ namespace SignalFish.Client.V3
             if (!_protocolV3 || !epoch.HasValue)
             {
                 return false;
+            }
+
+            if (_retiredReconnectOverflow)
+            {
+                return true;
             }
 
             return _retiredReconnectEpochs.TryGetValue(playerId, out uint retiredEpoch)
@@ -1676,6 +1690,11 @@ namespace SignalFish.Client.V3
 
         private void RetireReconnectIncarnation(Guid playerId, uint epoch)
         {
+            if (_retiredReconnectOverflow)
+            {
+                return;
+            }
+
             if (_retiredReconnectEpochs.TryGetValue(playerId, out uint existing))
             {
                 if (epoch > existing)
@@ -1686,17 +1705,19 @@ namespace SignalFish.Client.V3
                 return;
             }
 
-            while (_retiredReconnectEpochs.Count >= MaxRetiredReconnectPlayers)
+            if (_retiredReconnectEpochs.Count >= MaxRetiredReconnectPlayers)
             {
-                LinkedListNode<Guid>? oldest = _retiredReconnectOrder.First;
-                if (oldest is null)
-                {
-                    break;
-                }
-
-                _retiredReconnectOrder.RemoveFirst();
-                _retiredReconnectEpochs.Remove(oldest.Value);
-                _retiredReconnectNodes.Remove(oldest.Value);
+                /*
+                    The fence is full. Evicting an old watermark could let its
+                    delayed reconnect resurrect a departed seat, so fail closed
+                    instead: suppress every reconnect until an authoritative
+                    room baseline or exit rebuilds the fence.
+                */
+                _retiredReconnectOverflow = true;
+                _retiredReconnectEpochs.Clear();
+                _retiredReconnectOrder.Clear();
+                _retiredReconnectNodes.Clear();
+                return;
             }
 
             _retiredReconnectEpochs[playerId] = epoch;

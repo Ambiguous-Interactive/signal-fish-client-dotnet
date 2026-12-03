@@ -185,6 +185,8 @@ matching roster entry with it before handling the callback. Older servers omit
 the field; keep the existing entry then. A protocol-v3 duplicate reconnect is
 suppressed and emits no second callback. A reconnect for an incarnation already
 ended by `PlayerLeft` is discarded, so it cannot resurrect a departed member.
+The terminal fence is bounded; if extreme churn overflows it, reconnects stay
+suppressed until an authoritative room baseline or exit rebuilds the fence.
 
 `PollEventKind.None` exists only so the enum default is not an event; do
 not branch on it (it is marked `[Obsolete]`, so comparing against it

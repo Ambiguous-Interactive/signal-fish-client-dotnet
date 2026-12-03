@@ -428,59 +428,74 @@ namespace SignalFish.Client.Tests.Polling
         }
 
         [Test]
-        public void V3StaleOrderEntriesDoNotEvictANewerFence()
+        public void V3RepeatedReuseKeepsTheRetiredOrderInStep()
         {
-            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
-            Assert.That(gate.OnProtocolInfo(3, JsonFormats, out _), Is.True);
+            DeliveryAccountability engine = new DeliveryAccountability(true);
+            Assert.That(
+                engine.RebaselineSnapshot(new[] { new SenderBaseline(Peer, 1, 0) }, out _),
+                Is.True
+            );
 
-            int capacity = DeliveryAccountability.MaxRetiredReconnectPlayers;
-            List<PlayerInfo> players = new List<PlayerInfo>();
-            for (int index = 0; index <= capacity; index++)
+            for (uint epoch = 2; epoch < 7; epoch++)
             {
-                players.Add(
-                    new PlayerInfo(
-                        PlayerId(index + 1),
-                        "player",
-                        isAuthority: false,
-                        isReady: false,
-                        connectedAt: null,
-                        epoch: 1,
-                        seq: 0
-                    )
+                Assert.That(engine.NotePlayerReconnected(Peer, epoch, out _), Is.True);
+                Assert.That(engine.NotePlayerLeft(Peer, epoch, 0, out _), Is.True);
+                Assert.That(engine.RetiredReconnectCount, Is.EqualTo(1));
+                Assert.That(engine.RetiredReconnectOrderCount, Is.EqualTo(1));
+
+                Assert.That(
+                    engine.NotePlayerJoined(new SenderBaseline(Peer, epoch + 1, 0), out _),
+                    Is.True
+                );
+                Assert.That(engine.RetiredReconnectCount, Is.EqualTo(0));
+                Assert.That(
+                    engine.RetiredReconnectOrderCount,
+                    Is.EqualTo(0),
+                    "a fresh join must remove the retired order entry with the watermark"
                 );
             }
+        }
 
-            Assert.That(gate.RebaselineSnapshot(players).Diagnostic, Is.Null);
-            PlayerInfo peer = players[0];
-            Assert.That(gate.NotePlayerReconnected(peer.Id, 2).Diagnostic, Is.Null);
-            Assert.That(gate.NotePlayerLeft(peer.Id, 2, 0).Diagnostic, Is.Null);
-            Assert.That(
-                gate.NotePlayerJoined(
-                    new PlayerInfo(
-                        peer.Id,
-                        "fresh",
-                        isAuthority: false,
-                        isReady: false,
-                        connectedAt: null,
-                        epoch: 3,
-                        seq: 0
-                    )
-                ).Diagnostic,
-                Is.Null
-            );
-
-            for (int index = 1; index < capacity; index++)
+        [Test]
+        public void V3RetiredFenceOverflowFailsClosedUntilBaseline()
+        {
+            int capacity = DeliveryAccountability.MaxRetiredReconnectPlayers;
+            List<SenderBaseline> players = new List<SenderBaseline>();
+            for (int index = 0; index <= capacity; index++)
             {
-                Assert.That(gate.NotePlayerLeft(players[index].Id, 1, 0).Diagnostic, Is.Null);
+                players.Add(new SenderBaseline(PlayerId(index + 1), 1, 0));
             }
 
-            Assert.That(gate.NotePlayerLeft(peer.Id, 3, 0).Diagnostic, Is.Null);
-            Assert.That(gate.NotePlayerLeft(players[capacity].Id, 1, 0).Diagnostic, Is.Null);
+            DeliveryAccountability engine = new DeliveryAccountability(true);
+            Assert.That(engine.RebaselineSnapshot(players, out _), Is.True);
+            for (int index = 0; index < capacity; index++)
+            {
+                Assert.That(engine.NotePlayerLeft(players[index].PlayerId, 1, 0, out _), Is.True);
+            }
+
+            Assert.That(engine.RetiredReconnectCount, Is.EqualTo(capacity));
+            Assert.That(engine.RetiredReconnectOverflowed, Is.False);
+
+            Assert.That(engine.NotePlayerLeft(players[capacity].PlayerId, 1, 0, out _), Is.True);
+            Assert.That(engine.RetiredReconnectOverflowed, Is.True);
+            Assert.That(engine.RetiredReconnectCount, Is.EqualTo(0));
             Assert.That(
-                gate.IsRetiredReconnect(peer.Id, 3),
+                engine.IsRetiredReconnect(players[0].PlayerId, 1),
                 Is.True,
-                "a stale order entry must not evict the newer incarnation's fence"
+                "overflow must suppress reconnects instead of evicting a watermark"
             );
+            Assert.That(
+                engine.IsRetiredReconnect(PlayerId(65_535), 1),
+                Is.True,
+                "overflow also suppresses a reconnect for a player never seen joining"
+            );
+
+            Assert.That(
+                engine.RebaselineSnapshot(new[] { new SenderBaseline(Peer, 1, 0) }, out _),
+                Is.True
+            );
+            Assert.That(engine.RetiredReconnectOverflowed, Is.False);
+            Assert.That(engine.IsRetiredReconnect(players[0].PlayerId, 1), Is.False);
         }
 
         [Test]
