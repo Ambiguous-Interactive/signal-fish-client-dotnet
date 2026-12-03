@@ -128,7 +128,10 @@ namespace SignalFish.Client.V3
         private readonly Dictionary<Guid, uint> _retiredReconnectEpochs =
             new Dictionary<Guid, uint>();
 
-        private readonly Queue<Guid> _retiredReconnectOrder = new Queue<Guid>();
+        private readonly LinkedList<Guid> _retiredReconnectOrder = new LinkedList<Guid>();
+
+        private readonly Dictionary<Guid, LinkedListNode<Guid>> _retiredReconnectNodes =
+            new Dictionary<Guid, LinkedListNode<Guid>>();
 
         private DeliveryGap? _unadvisedUnsupportedGap;
 
@@ -160,6 +163,7 @@ namespace SignalFish.Client.V3
             _pendingGaps.Clear();
             _retiredReconnectEpochs.Clear();
             _retiredReconnectOrder.Clear();
+            _retiredReconnectNodes.Clear();
             _unadvisedUnsupportedGap = null;
         }
 
@@ -1683,18 +1687,31 @@ namespace SignalFish.Client.V3
 
             while (_retiredReconnectEpochs.Count >= MaxRetiredReconnectPlayers)
             {
-                Guid oldest = _retiredReconnectOrder.Dequeue();
-                _retiredReconnectEpochs.Remove(oldest);
+                LinkedListNode<Guid>? oldest = _retiredReconnectOrder.First;
+                if (oldest is null)
+                {
+                    break;
+                }
+
+                _retiredReconnectOrder.RemoveFirst();
+                _retiredReconnectEpochs.Remove(oldest.Value);
+                _retiredReconnectNodes.Remove(oldest.Value);
             }
 
             _retiredReconnectEpochs[playerId] = epoch;
-            _retiredReconnectOrder.Enqueue(playerId);
+            _retiredReconnectNodes[playerId] = _retiredReconnectOrder.AddLast(playerId);
         }
 
         private void ClearRetiredReconnect(Guid playerId)
         {
-            // The order queue may retain the id; eviction skips removed entries.
-            _retiredReconnectEpochs.Remove(playerId);
+            if (
+                _retiredReconnectEpochs.Remove(playerId)
+                && _retiredReconnectNodes.TryGetValue(playerId, out LinkedListNode<Guid>? node)
+            )
+            {
+                _retiredReconnectOrder.Remove(node);
+                _retiredReconnectNodes.Remove(playerId);
+            }
         }
 
         private bool TryRetireDeparted(Guid playerId, uint epoch, out string? diagnostic)

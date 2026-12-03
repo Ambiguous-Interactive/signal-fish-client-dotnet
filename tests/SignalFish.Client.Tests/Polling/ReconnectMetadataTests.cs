@@ -428,6 +428,62 @@ namespace SignalFish.Client.Tests.Polling
         }
 
         [Test]
+        public void V3StaleOrderEntriesDoNotEvictANewerFence()
+        {
+            DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Observe);
+            Assert.That(gate.OnProtocolInfo(3, JsonFormats, out _), Is.True);
+
+            int capacity = DeliveryAccountability.MaxRetiredReconnectPlayers;
+            List<PlayerInfo> players = new List<PlayerInfo>();
+            for (int index = 0; index <= capacity; index++)
+            {
+                players.Add(
+                    new PlayerInfo(
+                        PlayerId(index + 1),
+                        "player",
+                        isAuthority: false,
+                        isReady: false,
+                        connectedAt: null,
+                        epoch: 1,
+                        seq: 0
+                    )
+                );
+            }
+
+            Assert.That(gate.RebaselineSnapshot(players).Diagnostic, Is.Null);
+            PlayerInfo peer = players[0];
+            Assert.That(gate.NotePlayerReconnected(peer.Id, 2).Diagnostic, Is.Null);
+            Assert.That(gate.NotePlayerLeft(peer.Id, 2, 0).Diagnostic, Is.Null);
+            Assert.That(
+                gate.NotePlayerJoined(
+                    new PlayerInfo(
+                        peer.Id,
+                        "fresh",
+                        isAuthority: false,
+                        isReady: false,
+                        connectedAt: null,
+                        epoch: 3,
+                        seq: 0
+                    )
+                ).Diagnostic,
+                Is.Null
+            );
+
+            for (int index = 1; index < capacity; index++)
+            {
+                Assert.That(gate.NotePlayerLeft(players[index].Id, 1, 0).Diagnostic, Is.Null);
+            }
+
+            Assert.That(gate.NotePlayerLeft(peer.Id, 3, 0).Diagnostic, Is.Null);
+            Assert.That(gate.NotePlayerLeft(players[capacity].Id, 1, 0).Diagnostic, Is.Null);
+            Assert.That(
+                gate.IsRetiredReconnect(peer.Id, 3),
+                Is.True,
+                "a stale order entry must not evict the newer incarnation's fence"
+            );
+        }
+
+        [Test]
         public void V3DelayedDuplicateAfterANewerAnnouncementEmitsNoViolation()
         {
             (DeliveryGate gate, SignalFishStateMachine machine) = V3Baseline();
