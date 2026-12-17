@@ -29,7 +29,11 @@
              restore under warnings-as-errors. Remove this pin when a
              coverlet.MTP release brings 10.0.16 or later. net10.0 uses the
              shared framework's copy. -->
-        <PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)' == 'net8.0'" />
+        <PackageReference
+            Include="System.Text.Json"
+            Version="10.0.16"
+            Condition="'$(TargetFramework)' == 'net8.0'"
+        />
         <!-- TRX output for CI test results; pinned to the adapter's
              Microsoft.Testing.Platform (2.5.3) exactly. -->
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
