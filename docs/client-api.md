@@ -58,12 +58,21 @@ the options object after construction.
 | `protocolVersion` | `uint?` | `null` | Highest protocol version advertised on every automatic-reconnect `Authenticate`; `null` keeps the v2 floor. Mirror your explicit first `SendAuthenticate` here — a revived round advertising less would renegotiate down. See [Protocol Versioning](protocol-versioning.md). |
 | `supportedTransports` | `IReadOnlyList<string>?` | `null` | Data-path transport tokens advertised on reconnect handshakes; must include `"relay"` when set. |
 | `supportedTopologies` | `IReadOnlyList<string>?` | `null` | Session topology tokens advertised on reconnect handshakes. |
-| `requestedCapabilities` | `IReadOnlyList<string>?` | `null` | Additive capability tokens sent on reconnect handshakes; unknown tokens are ignored by the server. Include `SignalFishClientInfo.CompactGameDataCapability` when your first `SendAuthenticate` requests compact game data. |
+| `requestedCapabilities` | `IReadOnlyList<string>?` | `null` | Additive capability tokens sent on reconnect handshakes; unknown tokens are ignored by the server. A v3 handshake asks for compact game data without this list (see `WithCompactGameData` below). |
 | `violationPolicy` | `DeliveryViolationPolicy` | `DeliveryViolationPolicy.Quarantine` | Response to delivery-accountability violations (see [Delivery](delivery.md)). |
 | `gameDataFormat` | `string?` | `null` | Preferred game-data encoding token; `null` or `"json"` means the JSON text default. Binary sends (`SendBinaryGameData`) require a non-JSON encoding the server advertises. |
 
 Invalid values throw `ArgumentOutOfRangeException` at construction — a
 malformed token list fails fast instead of killing a reconnect round later.
+
+`WithCompactGameData(bool enabled)` returns a copy that asks for compact
+game data or never asks (`CompactGameData`, default `true`). When on,
+every handshake that asks for protocol v3 or higher, your
+`SendAuthenticate` and every automatic reconnect, requests
+`compact_game_data`. When off, the handshake drops the token, also when
+you list it, and codecs go with it. A server that does not echo the
+request keeps the connection on its v3 frames, with no error (see
+[Delivery](delivery.md#compact-game-data)).
 
 `WithGameDataCodecs(bool enabled)` returns a copy with game-data codecs
 on or off (`GameDataCodecs`, default `true`). When on, every v3 handshake

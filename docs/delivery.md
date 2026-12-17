@@ -61,16 +61,25 @@ the payload is not surfaced.
 A server with the `compact_game_data` capability can relay game data in
 compact binary frames: a one-byte header and short LEB128 varints
 replace the JSON or MessagePack envelope, so a small game-data frame
-costs a few bytes of envelope instead of dozens. The client opts in;
-nothing changes for a connection that does not ask.
+costs a few bytes of envelope instead of dozens.
 
-To opt in, negotiate protocol v3 and list
+Both clients ask for compact frames by default. Every handshake that
+asks for protocol v3 or higher lists
 `SignalFishClientInfo.CompactGameDataCapability` (`"compact_game_data"`)
-in `AuthenticateMessage(requestedCapabilities: ...)`. On the async
-client, list it in `SignalFishClientOptions(requestedCapabilities: ...)`
-too, so an automatic reconnect asks again. The capability applies only
-when `ProtocolInfo.Capabilities` echoes it; `ClientSnapshot.CompactGameData`
-reports the outcome. On such a connection:
+in `requested_capabilities`: your `SendAuthenticate` with
+`AuthenticateMessage(protocolVersion: 3)`, and on the async client every
+automatic reconnect with `SignalFishClientOptions(protocolVersion: 3)`.
+You do not have to list the token. A handshake without a protocol
+version keeps the v2 floor bytes; list the token yourself to ask there.
+To never ask, pass `new SignalFishClientOptions().WithCompactGameData(false)`
+(or the `PollingClientOptions` twin): the handshake then drops the token,
+and codecs with it.
+
+The capability applies only when `ProtocolInfo.Capabilities` echoes it;
+`ClientSnapshot.CompactGameData` reports the outcome. A server that does
+not echo it (its `protocol.enable_compact_game_data` switch is off, or it
+is older than the capability) keeps the connection on its v3 frames, with
+no error. On a connection that negotiated compact frames:
 
 - Every relayed game-data frame arrives as a compact frame. The client
   maps the frame's sender index to the player and surfaces the usual
@@ -113,8 +122,9 @@ game data on compact frames:
 
 Codecs ride on compact frames, so the client asks for them only when it
 asks for compact game data. A v3 `SendAuthenticate` (and every
-automatic reconnect handshake) that lists
-`SignalFishClientInfo.CompactGameDataCapability` also lists
+automatic reconnect handshake) that asks for compact game data, by
+default or because it lists
+`SignalFishClientInfo.CompactGameDataCapability`, also lists
 `SignalFishClientInfo.GameDataCodecsCapability` (`"game_data_codecs"`)
 and `"game_data_codecs": [0, 1]`. To turn codecs off, pass
 `new SignalFishClientOptions().WithGameDataCodecs(false)` (or the

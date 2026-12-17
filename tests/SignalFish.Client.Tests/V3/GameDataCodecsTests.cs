@@ -28,6 +28,20 @@ namespace SignalFish.Client.Tests.V3
             "game_data_codecs",
         };
         private static readonly string[] CodecsAlone = { "game_data_codecs" };
+        private static readonly string[] CompactAlone = { "compact_game_data" };
+        private static readonly string[] RoomOperationIds = { "room_operation_ids" };
+        private static readonly string[] RoomOperationIdsThenCompactAndCodecs =
+        {
+            "room_operation_ids",
+            "compact_game_data",
+            "game_data_codecs",
+        };
+        private static readonly string[] CompactRoomOperationIdsAndCodecs =
+        {
+            "compact_game_data",
+            "room_operation_ids",
+            "game_data_codecs",
+        };
 
         [Test]
         public void TheStreamCarriesReliableBroadcastsThatEveryRecipientDecodes()
@@ -939,7 +953,8 @@ namespace SignalFish.Client.Tests.V3
                     protocolVersion: 3,
                     requestedCapabilities: compact
                 ),
-                enabled: true
+                compactEnabled: true,
+                codecsEnabled: true
             );
             Assert.That(on.RequestedCapabilities, Is.EqualTo(CompactAndCodecs));
             Assert.That(
@@ -952,11 +967,13 @@ namespace SignalFish.Client.Tests.V3
             // The server default version counts as v3; a v2 request never asks.
             AuthenticateMessage unversioned = GameDataCodecNegotiation.ApplyRequest(
                 new AuthenticateMessage(requestedCapabilities: compact),
+                true,
                 true
             );
             Assert.That(unversioned.RequestedCapabilities, Has.Member("game_data_codecs"));
             AuthenticateMessage v2 = GameDataCodecNegotiation.ApplyRequest(
                 new AuthenticateMessage(protocolVersion: 2, requestedCapabilities: compact),
+                true,
                 true
             );
             Assert.That(v2.RequestedCapabilities, Is.EqualTo(compact));
@@ -965,25 +982,72 @@ namespace SignalFish.Client.Tests.V3
             string[] both = { "game_data_codecs", "compact_game_data" };
             AuthenticateMessage off = GameDataCodecNegotiation.ApplyRequest(
                 new AuthenticateMessage(protocolVersion: 3, requestedCapabilities: both),
+                true,
                 false
             );
             Assert.That(off.RequestedCapabilities, Is.EqualTo(compact));
             Assert.That(Written(off), Does.Not.Contain("game_data_codecs"));
             AuthenticateMessage alone = GameDataCodecNegotiation.ApplyRequest(
                 new AuthenticateMessage(protocolVersion: 3, requestedCapabilities: CodecsAlone),
+                false,
                 true
             );
             Assert.That(alone.RequestedCapabilities, Is.Empty);
 
             // A handshake already in the wanted shape passes untouched, and no list stays no list.
-            AuthenticateMessage same = GameDataCodecNegotiation.ApplyRequest(on, true);
+            AuthenticateMessage same = GameDataCodecNegotiation.ApplyRequest(on, true, true);
             Assert.That(same.RequestedCapabilities, Is.SameAs(on.RequestedCapabilities));
             Assert.That(
                 GameDataCodecNegotiation
-                    .ApplyRequest(new AuthenticateMessage(appId: "a"), true)
+                    .ApplyRequest(new AuthenticateMessage(appId: "a"), true, true)
                     .RequestedCapabilities,
                 Is.Null
             );
+        }
+
+        [Test]
+        public void TheHandshakeRequestsCompactFramesByDefaultOnV3()
+        {
+            // On (the default), a v3 or later handshake asks without a list, and after the app's tokens.
+            Assert.That(Requested(3, null, true, true), Is.EqualTo(CompactAndCodecs));
+            Assert.That(Requested(4, null, true, true), Is.EqualTo(CompactAndCodecs));
+            Assert.That(
+                Requested(3, RoomOperationIds, true, true),
+                Is.EqualTo(RoomOperationIdsThenCompactAndCodecs)
+            );
+            Assert.That(
+                Requested(3, CodecsAlone, true, true),
+                Is.EqualTo(CompactAndCodecs),
+                "a listed codecs token gets its compact request"
+            );
+            Assert.That(Requested(3, null, true, false), Is.EqualTo(CompactAlone));
+            Assert.That(
+                Written(
+                    GameDataCodecNegotiation.ApplyRequest(
+                        new AuthenticateMessage(appId: "a", protocolVersion: 3),
+                        true,
+                        true
+                    )
+                ),
+                Is.EqualTo(
+                    "{\"type\": \"Authenticate\", \"data\": {\"app_id\": \"a\", \"protocol_version\": 3, "
+                        + "\"requested_capabilities\": [\"compact_game_data\", \"game_data_codecs\"], "
+                        + "\"game_data_codecs\": [0, 1]}}"
+                )
+            );
+
+            // Below v3, or without a version, nothing is added: the v2 floor bytes never change.
+            Assert.That(Requested(null, null, true, true), Is.Null);
+            Assert.That(Requested(2, null, true, true), Is.Null);
+            Assert.That(Requested(2, RoomOperationIds, true, true), Is.EqualTo(RoomOperationIds));
+
+            // Off, the token is removed even when the app lists it, and codecs go with it.
+            Assert.That(Requested(3, null, false, true), Is.Null);
+            Assert.That(
+                Requested(3, CompactRoomOperationIdsAndCodecs, false, true),
+                Is.EqualTo(RoomOperationIds)
+            );
+            Assert.That(Requested(null, CompactAlone, false, true), Is.Empty);
         }
 
         [Test]
@@ -995,6 +1059,25 @@ namespace SignalFish.Client.Tests.V3
                 Encoding.ASCII.GetString(output.WrittenSpan),
                 Is.EqualTo("{\"type\": \"GameDataCodecResync\", \"data\": {\"sender_index\": 300}}")
             );
+        }
+
+        private static IReadOnlyList<string>? Requested(
+            uint? protocolVersion,
+            string[]? requested,
+            bool compactEnabled,
+            bool codecsEnabled
+        )
+        {
+            return GameDataCodecNegotiation
+                .ApplyRequest(
+                    new AuthenticateMessage(
+                        protocolVersion: protocolVersion,
+                        requestedCapabilities: requested
+                    ),
+                    compactEnabled,
+                    codecsEnabled
+                )
+                .RequestedCapabilities;
         }
 
         private static string Written(in AuthenticateMessage message)

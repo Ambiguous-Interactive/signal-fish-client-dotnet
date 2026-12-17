@@ -31,10 +31,14 @@ changes (CI, tests, tooling, docs) are not listed.
   plus the adapters) from the package manager UI instead of
   hand-downloading tarballs.
 - Compact game-data frames (server `compact_game_data` capability,
-  protocol v3). List `SignalFishClientInfo.CompactGameDataCapability`
-  in `AuthenticateMessage(requestedCapabilities: ...)`, and in
-  `SignalFishClientOptions(requestedCapabilities: ...)` so automatic
-  reconnects ask again. When `ProtocolInfo` echoes it, relayed game
+  protocol v3). Both clients request it by default on every handshake
+  that asks for protocol v3 or higher, automatic reconnects too; turn
+  that off with `SignalFishClientOptions.WithCompactGameData(false)` or
+  `PollingClientOptions.WithCompactGameData(false)` (`CompactGameData`
+  reports the setting). A handshake without a protocol version keeps
+  its bytes. A server that does not echo the request (its switch is
+  off, or it is older) keeps the connection on its v3 frames, with no
+  error. When `ProtocolInfo` echoes it, relayed game
   data arrives in compact binary frames (a one-byte header and varints
   instead of the JSON or MessagePack envelope) and surfaces as the
   usual `GameData` event, and binary sends go out as compact frames.
@@ -45,7 +49,7 @@ changes (CI, tests, tooling, docs) are not listed.
   `DecodeError.InvalidVarint`; an unknown or retired sender index, an
   unexpected frame shape or encoding, a roster message without a valid
   index, or an echo the client did not request is a
-  `ProtocolViolation`. (#173)
+  `ProtocolViolation`. (#173, #182)
 - Game-data codecs (server `game_data_codecs` capability): compact
   frames can carry zstd-compressed bodies (`zstd`), a per-connection
   zstd stream for reliable broadcasts (`zstd_stream`), and batches of
@@ -100,6 +104,13 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Changed
 
+- With the default options, a handshake that asks for protocol v3 or
+  higher now also sends
+  `"requested_capabilities": ["compact_game_data", "game_data_codecs"]`
+  and `"game_data_codecs": [0, 1]`, after any tokens you list. On a
+  server that echoes them, game data uses compact frames and codecs with
+  no change to the application API. To keep the earlier handshake, use
+  `WithCompactGameData(false)` on the client options. (#182)
 - The library now has one NuGet dependency, `ZstdSharp.Port` 0.9.1 (MIT,
   a managed zstd port), which brings `System.Runtime.CompilerServices.Unsafe`
   6.1.0 on netstandard2.1. The Unity package bundles both DLLs in
