@@ -12,7 +12,8 @@ namespace SignalFish.Client.Transport
     /// The .NET transport: a <see cref="ClientWebSocket"/> connection with the
     /// Signal Fish sizing contract. The server's outbound cap is probed from
     /// <c>GET /v2|v3/client-config</c> before upgrading (best effort; falls
-    /// back to the protocol default) and bounds receive buffering. Sends are
+    /// back to the protocol default of 8 MiB, and accepts values in the
+    /// protocol range <c>1..=67108864</c>) and bounds receive buffering. Sends are
     /// capped at the server's inbound limit (default 64 KiB) so oversized
     /// frames never reach the wire. Concurrency: single reader, one
     /// semaphore-guarded writer, atomic state transitions (no
@@ -35,6 +36,8 @@ namespace SignalFish.Client.Transport
         private const int StateClosed = 3;
         private const int StateDisposed = 4;
 
+        // The protocol bound of max_outbound_message_size (1..=67108864).
+        private const int MaxServerOutboundBytes = 64 * 1024 * 1024;
         private const int InitialReceiveBytes = 4 * 1024;
         private const int AbnormalCloseCode = 1006;
         private const int ProbeTimeoutMilliseconds = 3_000;
@@ -661,7 +664,7 @@ namespace SignalFish.Client.Transport
                 parsed = (parsed * 10) + (body[index] - (byte)'0');
                 digits++;
                 index++;
-                if (parsed > DefaultServerMaxOutboundBytes)
+                if (parsed > MaxServerOutboundBytes)
                 {
                     return false;
                 }

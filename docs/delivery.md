@@ -329,10 +329,20 @@ Every hop is bounded, and no hop drops silently:
   limit — `WebSocketTransport.DefaultOutboundCapBytes` and
   `SignalFishWebGLTransport.DefaultOutboundCapBytes`, both 64 KiB.
   Oversized sends throw before the wire.
-- **Frame bound:** the inbound per-frame bound defaults to the same
-  64 KiB (`SignalFishClientOptions.MaxFrameBytes` /
-  `PollingClientOptions.MaxFrameBytes`, default `64 * 1024`); a larger
-  frame is a protocol violation.
+- **Frame bound:** the inbound frame cap starts at
+  `SignalFishClientOptions.MaxFrameBytes` /
+  `PollingClientOptions.MaxFrameBytes` (default `64 * 1024`). The server
+  can relay frames up to its `max_outbound_message_size` (8 MiB by
+  default, at most 64 MiB), so after a `ProtocolInfo` that gives this
+  value, the cap is the larger of the two values. A smaller
+  `MaxFrameBytes` does not refuse frames that the server can send.
+  Before `ProtocolInfo`, and on a connection whose `ProtocolInfo` gives
+  no value (negotiated v2), `MaxFrameBytes` is the cap. A frame above
+  the cap is a protocol violation: the client reports
+  `ProtocolViolation` and drops the frame, and its game data becomes a
+  gap. The transport also bounds each frame it receives (see
+  [Transport](transport.md)); a frame above that bound ends the
+  connection with close code 1009.
 - **Command queue (async client):** a bounded ring, default
   `SignalFishClientOptions.DefaultCommandCapacity` (1024).
   `SendGameData` and `SendBinaryGameData` fail fast with

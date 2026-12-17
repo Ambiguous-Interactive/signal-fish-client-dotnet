@@ -8,7 +8,8 @@ namespace SignalFish.Client.Polling
     /// Budgets and heartbeat timing for <see cref="SignalFishPollingClient"/>.
     /// Defaults match the protocol's per-poll discipline: at most 64 frames
     /// per poll (frames above the budget stay queued in the transport for
-    /// the next poll), a 64 KiB per-frame bound, a 256-event ring, a ~30 s
+    /// the next poll), a 64 KiB per-frame bound (the server's outbound
+    /// limit can raise it after <c>ProtocolInfo</c>), a 256-event ring, a ~30 s
     /// ping cadence, and a 2x-ping liveness timeout that declares the
     /// session dead.
     /// </summary>
@@ -17,7 +18,11 @@ namespace SignalFish.Client.Polling
         /// <summary>The default per-poll frame budget.</summary>
         public const int DefaultMaxFramesPerPoll = 64;
 
-        /// <summary>The default inbound per-frame byte bound.</summary>
+        /// <summary>
+        /// The default inbound frame cap in bytes. After <c>ProtocolInfo</c>,
+        /// the server's <c>max_outbound_message_size</c> can raise the cap
+        /// (see <see cref="MaxFrameBytes"/>).
+        /// </summary>
         public const int DefaultMaxFrameBytes = 64 * 1024;
 
         /// <summary>The default event-ring capacity.</summary>
@@ -32,7 +37,18 @@ namespace SignalFish.Client.Polling
         /// <summary>Gets the maximum number of transport frames consumed per <c>Poll</c>.</summary>
         public int MaxFramesPerPoll { get; }
 
-        /// <summary>Gets the maximum inbound frame size in bytes; larger frames are protocol violations.</summary>
+        /// <summary>
+        /// Gets the configured inbound frame cap in bytes. Before
+        /// <c>ProtocolInfo</c>, and on a connection whose <c>ProtocolInfo</c>
+        /// gives no <c>max_outbound_message_size</c> (negotiated v2), this
+        /// value is the cap. After a <c>ProtocolInfo</c> that gives
+        /// <c>max_outbound_message_size</c> (8 MiB by default, at most
+        /// 64 MiB), the cap is the larger of the two values: the server
+        /// can send frames up to its own limit, so a smaller value does not
+        /// refuse them. A frame above the cap is a protocol violation: the
+        /// client reports <c>ProtocolViolation</c> and drops the frame. Each
+        /// new connection starts again from this value.
+        /// </summary>
         public int MaxFrameBytes { get; }
 
         /// <summary>

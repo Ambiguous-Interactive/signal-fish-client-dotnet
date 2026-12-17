@@ -33,8 +33,11 @@ Contract highlights:
 
 `WebSocketTransport` wraps `ClientWebSocket`. Before upgrading it probes
 `GET /v2|v3/client-config` for `max_outbound_message_size` (the server
-outbound limit, default 8 MiB) and bounds receive buffering with it; probe
-failure falls back to the protocol default without blocking the connect.
+outbound limit, default 8 MiB, at most 64 MiB) and bounds receive
+buffering with it; probe failure, or a value outside `1..=67108864`,
+falls back to the protocol default without blocking the connect. The
+receive buffer grows with each frame up to that bound; a larger frame
+ends the connection with close code 1009.
 
 ## WebGL (Unity)
 

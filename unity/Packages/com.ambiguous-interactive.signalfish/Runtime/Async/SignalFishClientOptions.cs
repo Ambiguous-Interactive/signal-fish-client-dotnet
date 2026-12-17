@@ -11,7 +11,8 @@ namespace SignalFish.Client.Async
     /// a 256-event bounded queue (a full queue pauses the driver loop —
     /// events are never dropped), a 1024-command bounded queue (a full
     /// queue fails fast sends; Reliable variants wait), a 64 KiB inbound
-    /// per-frame bound, and the ~30 s ping with a 2x-ping liveness
+    /// per-frame bound (the server's outbound limit can raise it after
+    /// <c>ProtocolInfo</c>), and the ~30 s ping with a 2x-ping liveness
     /// timeout. Also carries the authentication credentials the client
     /// sends on every (re)connect handshake.
     /// </summary>
@@ -23,7 +24,11 @@ namespace SignalFish.Client.Async
         /// <summary>The default command-queue capacity.</summary>
         public const int DefaultCommandCapacity = 1024;
 
-        /// <summary>The default inbound per-frame byte bound.</summary>
+        /// <summary>
+        /// The default inbound frame cap in bytes. After <c>ProtocolInfo</c>,
+        /// the server's <c>max_outbound_message_size</c> can raise the cap
+        /// (see <see cref="MaxFrameBytes"/>).
+        /// </summary>
         public const int DefaultMaxFrameBytes = 64 * 1024;
 
         /// <summary>The default heartbeat cadence in milliseconds.</summary>
@@ -44,7 +49,18 @@ namespace SignalFish.Client.Async
         /// <summary>Gets the command-queue capacity; a full queue fails fast sends until drained.</summary>
         public int CommandCapacity { get; }
 
-        /// <summary>Gets the maximum inbound frame size in bytes; larger frames are protocol violations.</summary>
+        /// <summary>
+        /// Gets the configured inbound frame cap in bytes. Before
+        /// <c>ProtocolInfo</c>, and on a connection whose <c>ProtocolInfo</c>
+        /// gives no <c>max_outbound_message_size</c> (negotiated v2), this
+        /// value is the cap. After a <c>ProtocolInfo</c> that gives
+        /// <c>max_outbound_message_size</c> (8 MiB by default, at most
+        /// 64 MiB), the cap is the larger of the two values: the server
+        /// can send frames up to its own limit, so a smaller value does not
+        /// refuse them. A frame above the cap is a protocol violation: the
+        /// client reports <c>ProtocolViolation</c> and drops the frame. Each
+        /// new connection starts again from this value.
+        /// </summary>
         public int MaxFrameBytes { get; }
 
         /// <summary>Gets the heartbeat cadence in milliseconds (elapsed since the last ping sent).</summary>

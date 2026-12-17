@@ -222,6 +222,60 @@ namespace SignalFish.Client.Tests.Transport
         }
 
         [Test]
+        public async Task ReceiveProbedCapAboveTheDefaultIsHonored()
+        {
+            // A deployment can raise max_outbound_message_size up to 64 MiB.
+            await using TestWsServer server = TestWsServer.Start(
+                "{\"max_outbound_message_size\":16777216}"
+            );
+            WebSocketTransport transport = new WebSocketTransport();
+            await transport.ConnectAsync(ServerUri(server.Port), TestToken());
+
+            int length = WebSocketTransport.DefaultServerMaxOutboundBytes + 1;
+            /*
+                Hold the server end until the frame arrives. Without a use after
+                the send, a GC can finalize its socket, and on Windows that close
+                is abortive (RST), so the client sees 1006 before the frame.
+            */
+            await using TestWsConnection connection = await server.WaitForConnectionAsync(
+                TestToken()
+            );
+            Task<TransportFrame> receive = transport.ReceiveAsync(TestToken()).AsTask();
+            await connection.SendBinaryAsync(new byte[length]);
+
+            TransportFrame frame = await receive;
+
+            Assert.That(frame.IsClose, Is.False, "the transport closed with the default cap");
+            Assert.That(frame.Payload.Length, Is.EqualTo(length));
+        }
+
+        [Test]
+        public async Task ReceiveProbedCapAboveTheProtocolBoundFallsBackToTheDefault()
+        {
+            await using TestWsServer server = TestWsServer.Start(
+                "{\"max_outbound_message_size\":67108865}"
+            );
+            WebSocketTransport transport = new WebSocketTransport();
+            await transport.ConnectAsync(ServerUri(server.Port), TestToken());
+
+            // Held to the end, as above, so only the client's 1009 can end the connection.
+            await using TestWsConnection connection = await server.WaitForConnectionAsync(
+                TestToken()
+            );
+            Task<TransportFrame> receive = transport.ReceiveAsync(TestToken()).AsTask();
+
+            // The 1009 close aborts the socket, so this send can fail; only the close matters.
+            _ = connection.SendBinaryAsync(
+                new byte[WebSocketTransport.DefaultServerMaxOutboundBytes + 1]
+            );
+
+            TransportFrame close = await receive;
+
+            Assert.That(close.IsClose, Is.True);
+            Assert.That(close.Close.Code, Is.EqualTo(1009));
+        }
+
+        [Test]
         public async Task DisposeDuringConnectCleansUpAndThrows()
         {
             await using TestWsServer server = TestWsServer.Start(

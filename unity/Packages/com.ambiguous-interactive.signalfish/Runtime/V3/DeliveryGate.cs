@@ -139,6 +139,7 @@ namespace SignalFish.Client.V3
         private bool _codecsRequested;
         private int _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
         private int? _serverPayloadCap;
+        private int _serverMaxOutbound;
         private int _clientFrameCap = int.MaxValue;
 
         /// <summary>Initializes the gate with the configured policy (default quarantine).</summary>
@@ -427,6 +428,7 @@ namespace SignalFish.Client.V3
             _codecDecodeCap = maxOutboundMessageSize.HasValue
                 ? (int)maxOutboundMessageSize.GetValueOrDefault()
                 : GameDataCodecs.DefaultDecodeCap;
+            _serverMaxOutbound = (int)maxOutboundMessageSize.GetValueOrDefault();
             _serverPayloadCap = PayloadCapOf(gameDataLimits, _negotiatedFormat);
             if (!accepted.IsEmpty)
             {
@@ -772,6 +774,7 @@ namespace SignalFish.Client.V3
             _codecsRequested = false;
             _codecs.ClearConnection();
             _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
+            _serverMaxOutbound = 0;
             _serverPayloadCap = null;
         }
 
@@ -795,6 +798,20 @@ namespace SignalFish.Client.V3
             SetClientFrameCap(
                 transport is IOutboundFrameCap capped ? capped.OutboundCapBytes : int.MaxValue
             );
+        }
+
+        /// <summary>
+        /// Gets the inbound frame cap of this connection. Until
+        /// <c>ProtocolInfo</c> gives <c>max_outbound_message_size</c>, it
+        /// is <paramref name="configuredCap"/>; after that, it is the
+        /// larger of the two values. The server can send frames up to its
+        /// own limit, so a smaller cap would refuse frames that obey the
+        /// protocol. The server value is in <c>1..=67108864</c>, because
+        /// the gate refuses a <c>ProtocolInfo</c> with a value outside it.
+        /// </summary>
+        internal int InboundFrameCap(int configuredCap)
+        {
+            return Math.Max(configuredCap, _serverMaxOutbound);
         }
 
         /// <summary>

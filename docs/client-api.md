@@ -45,7 +45,7 @@ the options object after construction.
 |---|---|---|---|
 | `eventCapacity` | `int` | `256` | Event-queue capacity. A full queue pauses the driver loop until drained; events are never dropped. |
 | `commandCapacity` | `int` | `1024` | Command-queue capacity. A full queue fails fast sends (`SendBufferFull`); `SendGameDataReliableAsync` waits for a slot instead. |
-| `maxFrameBytes` | `int` | `65536` (64 KiB) | Maximum inbound frame size in bytes; larger frames are protocol violations. |
+| `maxFrameBytes` | `int` | `65536` (64 KiB) | Inbound frame cap in bytes. After `ProtocolInfo` gives `max_outbound_message_size` (8 MiB by default), the cap is the larger of the two values. A larger frame is a protocol violation (see [Delivery](delivery.md#backpressure)). |
 | `heartbeatIntervalMilliseconds` | `int` | `30000` | Ping cadence (elapsed since the last ping sent). |
 | `heartbeatTimeoutMilliseconds` | `int` | `60000` | Liveness timeout: no server frame within this window tears the session down. |
 | `commandsPerWake` | `int` | `64` | Maximum queued commands sent per driver-loop wake. |

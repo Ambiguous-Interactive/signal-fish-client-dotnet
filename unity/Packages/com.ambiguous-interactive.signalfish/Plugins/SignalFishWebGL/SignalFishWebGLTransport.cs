@@ -28,7 +28,10 @@ namespace SignalFish.Client.Transport
         /// <summary>
         /// Server outbound limit default: <c>max_outbound_message_size</c> = 8 MiB,
         /// used as the receive bound. The browser cannot probe
-        /// <c>client-config</c>, so the protocol default always applies.
+        /// <c>client-config</c>, so this default applies unless the
+        /// constructor gets a <c>maxReceiveBytes</c> value. For a deployment
+        /// with a larger <c>max_outbound_message_size</c> (at most 64 MiB),
+        /// pass that value.
         /// </summary>
         public const int DefaultMaxReceiveBytes = 8 * 1024 * 1024;
 

@@ -29,7 +29,7 @@ Inject `SystemClock.Instance` for production or a virtual
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `maxFramesPerPoll` | `int` | `64` | Maximum transport frames consumed per `Poll()`. Frames above the budget stay queued in the transport for the next poll. |
-| `maxFrameBytes` | `int` | `65536` (64 KiB) | Maximum inbound frame size in bytes; larger frames are protocol violations. |
+| `maxFrameBytes` | `int` | `65536` (64 KiB) | Inbound frame cap in bytes. After `ProtocolInfo` gives `max_outbound_message_size` (8 MiB by default), the cap is the larger of the two values. A larger frame is a protocol violation (see [Delivery](delivery.md#backpressure)). |
 | `eventCapacity` | `int` | `256` | Event-ring capacity (minimum 3: one slot is reserved for the terminal `Disconnected` event, one for the two-event frame a delivery violation produces). A full ring pauses frame consumption until drained. |
 | `heartbeatIntervalMilliseconds` | `int` | `30000` | Ping cadence; `Poll()` sends the ping when the cadence elapses. |
 | `heartbeatTimeoutMilliseconds` | `int` | `60000` | Liveness timeout: no server frame within this window declares the session dead at the next poll. |

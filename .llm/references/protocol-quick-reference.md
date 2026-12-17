@@ -21,6 +21,7 @@ docs disagree, **the server wins** — verify and update this file.
 | Encoding | JSON text frames; MessagePack optional for game data (`game_data_formats`) |
 | Server inbound limit | `max_message_size` default **64 KiB** — client outbound must stay under it |
 | Server outbound limit | `max_outbound_message_size` default **8 MiB** (8388608) |
+| Client receive limit | At least `max_outbound_message_size` (range `1..=67108864`); both clients raise their frame cap to it after `ProtocolInfo` |
 
 ## Envelope
 
