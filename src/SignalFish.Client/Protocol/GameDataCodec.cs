@@ -43,17 +43,17 @@ namespace SignalFish.Client.Protocol
     {
         private const int KnownIdCount = 2;
 
-        /// <summary>Gets a value indicating whether the set holds no codec.</summary>
-        public bool IsEmpty => _bits == 0;
-
-        /// <summary>Gets the number of codecs in the set.</summary>
-        public int Count => (_bits & 1) + ((_bits >> 1) & 1);
-
         /// <summary>Gets the set with no codec.</summary>
         public static GameDataCodecSet Empty => default;
 
         /// <summary>Gets the set of every codec this SDK knows (ids 0 and 1).</summary>
         public static GameDataCodecSet All => new GameDataCodecSet(0b11);
+
+        /// <summary>Gets a value indicating whether the set holds no codec.</summary>
+        public bool IsEmpty => _bits == 0;
+
+        /// <summary>Gets the number of codecs in the set.</summary>
+        public int Count => (_bits & 1) + ((_bits >> 1) & 1);
 
         private readonly byte _bits;
 
