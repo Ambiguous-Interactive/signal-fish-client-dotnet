@@ -22,6 +22,14 @@
              retired coverlet.collector, native to Microsoft.Testing.Platform
              (the VSTest collector does not load in MTP mode). -->
         <PackageReference Include="coverlet.MTP" Version="10.1.1" />
+        <!-- coverlet.MTP 10.1.1 brings System.Text.Json 10.0.14 on net8.0
+             (through Microsoft.Extensions.Configuration.Json), which has
+             two high-severity DoS advisories (GHSA-jhxf-6qff-p2jg,
+             GHSA-mr7c-36pq-2g89; fixed in 10.0.16). NuGet audit fails the
+             restore under warnings-as-errors. Remove this pin when a
+             coverlet.MTP release brings 10.0.16 or later. net10.0 uses the
+             shared framework's copy. -->
+        <PackageReference Include="System.Text.Json" Version="10.0.16" Condition="'$(TargetFramework)' == 'net8.0'" />
         <!-- TRX output for CI test results; pinned to the adapter's
              Microsoft.Testing.Platform (2.5.3) exactly. -->
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
