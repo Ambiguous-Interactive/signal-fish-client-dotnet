@@ -232,7 +232,14 @@ namespace SignalFish.Client.Tests.Transport
             await transport.ConnectAsync(ServerUri(server.Port), TestToken());
 
             int length = WebSocketTransport.DefaultServerMaxOutboundBytes + 1;
-            TestWsConnection connection = await server.WaitForConnectionAsync(TestToken());
+            /*
+                Hold the server end until the frame arrives. Without a use after
+                the send, a GC can finalize its socket, and on Windows that close
+                is abortive (RST), so the client sees 1006 before the frame.
+            */
+            await using TestWsConnection connection = await server.WaitForConnectionAsync(
+                TestToken()
+            );
             Task<TransportFrame> receive = transport.ReceiveAsync(TestToken()).AsTask();
             await connection.SendBinaryAsync(new byte[length]);
 
@@ -251,7 +258,10 @@ namespace SignalFish.Client.Tests.Transport
             WebSocketTransport transport = new WebSocketTransport();
             await transport.ConnectAsync(ServerUri(server.Port), TestToken());
 
-            TestWsConnection connection = await server.WaitForConnectionAsync(TestToken());
+            // Held to the end, as above, so only the client's 1009 can end the connection.
+            await using TestWsConnection connection = await server.WaitForConnectionAsync(
+                TestToken()
+            );
             Task<TransportFrame> receive = transport.ReceiveAsync(TestToken()).AsTask();
 
             // The 1009 close aborts the socket, so this send can fail; only the close matters.
