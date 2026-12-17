@@ -15,6 +15,12 @@
     Pass -ServerUrl to skip the boot and test an already-running server
     (the e2e workflow does this against its service container).
 
+    Pass -GameDataCodecs to run the compact-frame and game-data codec
+    scenarios (GameDataCodecConformanceTests). A booted container then
+    turns on protocol.enable_compact_game_data and
+    protocol.enable_game_data_codecs; with -ServerUrl, the server must
+    already have both on. Those scenarios need server 0.16.3 or later.
+
     The suite retries up to three attempts against MTP's transient
     startup crash ("Zero tests ran", issue #120); a repeatable failure
     still fails — the last exit code is re-raised.
@@ -24,6 +30,10 @@
 
 .EXAMPLE
     pwsh -NoProfile -File scripts/run-e2e.ps1 -ServerUrl ws://localhost:3536
+
+.EXAMPLE
+    pwsh -NoProfile -File scripts/run-e2e.ps1 -GameDataCodecs `
+        -Image ghcr.io/ambiguous-interactive/signal-fish-server:0.16.3
 #>
 [CmdletBinding()]
 param(
@@ -39,6 +49,10 @@ param(
 
     # Keep the booted container after the run (diagnostics).
     [switch]$KeepServer,
+
+    # Run the compact-frame and codec scenarios: the booted container turns
+    # both protocol switches on (a -ServerUrl server must have them on).
+    [switch]$GameDataCodecs,
 
     # Additional dotnet test arguments forwarded after the `--` separator
     # (e.g. --filter).
@@ -93,8 +107,16 @@ try {
             throw "Container '$containerName' is already running; stop it or pass -ServerUrl."
         }
 
+        $codecSwitches = @()
+        if ($GameDataCodecs) {
+            $codecSwitches = @(
+                '-e', 'SIGNAL_FISH__PROTOCOL__ENABLE_COMPACT_GAME_DATA=true',
+                '-e', 'SIGNAL_FISH__PROTOCOL__ENABLE_GAME_DATA_CODECS=true'
+            )
+        }
+
         Write-Host "Booting $Image on port $Port..."
-        docker run -d --name $containerName -p "${Port}:3536" `
+        docker run -d --name $containerName -p "${Port}:3536" @codecSwitches `
             -e SIGNAL_FISH__SECURITY__ENFORCE_APP_ID_ALLOWLIST='false' `
             -e SIGNAL_FISH__SECURITY__REQUIRE_METRICS_AUTH='false' `
             -e SIGNAL_FISH__SECURITY__CORS_ORIGINS='*' `
@@ -130,6 +152,7 @@ try {
     }
 
     $env:SIGNALFISH_E2E_URL = $ServerUrl
+    $env:SIGNALFISH_E2E_GAME_DATA_CODECS = if ($GameDataCodecs) { '1' } else { $null }
     Write-Host "Running the conformance suite against $ServerUrl..."
     # MTP mode: extension/app options travel after `--`. The app knows
     # `--no-banner` (a bare `--nologo` is forwarded to the app and
