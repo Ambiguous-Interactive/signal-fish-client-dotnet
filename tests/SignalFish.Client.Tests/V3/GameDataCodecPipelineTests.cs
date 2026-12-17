@@ -3,6 +3,7 @@ namespace SignalFish.Client.Tests.V3
     using System;
     using System.Buffers;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.Text;
     using System.Threading;
@@ -12,6 +13,7 @@ namespace SignalFish.Client.Tests.V3
     using SignalFish.Client.Core;
     using SignalFish.Client.Polling;
     using SignalFish.Client.Protocol;
+    using SignalFish.Client.Reconnection;
     using SignalFish.Client.Tests.Core;
     using SignalFish.Client.Tests.Transport;
     using SignalFish.Client.Transport;
@@ -1620,6 +1622,64 @@ namespace SignalFish.Client.Tests.V3
             await client.DisposeAsync();
         }
 
+        [TestCase(int.MaxValue, 16 * 1024, "04")]
+        [TestCase(16 * 1024, int.MaxValue, "8430")]
+        public async Task AsyncClientReadsTheFrameCapOfEachReconnectTransport(
+            int firstCap,
+            int secondCap,
+            string expected
+        )
+        {
+            VirtualClock clock = new VirtualClock();
+            FakeTransport first = new FakeTransport { OutboundCapBytes = firstCap };
+            FakeTransport second = new FakeTransport { OutboundCapBytes = secondCap };
+            SignalFishClient client = new SignalFishClient(
+                first,
+                clock,
+                new SignalFishClientOptions(
+                    shutdownTimeoutMilliseconds: 0,
+                    reconnectPolicy: new ReconnectPolicy(
+                        () => second,
+                        initialBackoffMilliseconds: 0,
+                        maxBackoffMilliseconds: 0
+                    ),
+                    appId: "codecs",
+                    protocolVersion: 3,
+                    requestedCapabilities: CompactRequest,
+                    gameDataFormat: "message_pack"
+                )
+            );
+            await client.ConnectAsync(new Uri("ws://localhost:8080/v2/client"));
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.TransportReady));
+            Assert.That(client.SendAuthenticate(Handshake()).Accepted, Is.True);
+            await JoinCodecRoomAsync(client, first);
+
+            // The first transport dies, and the policy installs the second one.
+            first.FailPendingReceive(4003);
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.Disconnected));
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.Reconnecting));
+            Stopwatch elapsed = Stopwatch.StartNew();
+            while (!second.IsConnected && elapsed.ElapsedMilliseconds < 60_000)
+            {
+                clock.Advance(1);
+                await Task.Delay(1);
+            }
+
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.TransportReady));
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(await second.WaitSentTextAsync(1, deadline.Token), Is.True);
+            await JoinCodecRoomAsync(client, second);
+
+            // The payload fits the smaller cap without a codec; only the larger cap fits its stream body.
+            Assert.That(client.SendBinaryGameData(Noise((16 * 1024) - 1)).Accepted, Is.True);
+            Assert.That(await second.WaitSentBinaryAsync(1, deadline.Token), Is.True);
+            Assert.That(Header(second.SentBinary[0]), Is.EqualTo(expected));
+            Assert.That(second.IsConnected, Is.True);
+            await client.DisposeAsync();
+        }
+
         private static DeliveryGate RequestingGate()
         {
             DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Quarantine);
@@ -1682,6 +1742,29 @@ namespace SignalFish.Client.Tests.V3
             );
             Assert.That(events[2].Kind, Is.EqualTo(PollEventKind.RoomJoined));
             return (client, transport);
+        }
+
+        private static async Task JoinCodecRoomAsync(
+            SignalFishClient client,
+            FakeTransport transport
+        )
+        {
+            EnqueueText(
+                transport,
+                GoldenFixtures.ReadFirstLineOfType("v2-server-messages.jsonl", "Authenticated")
+            );
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.Authenticated));
+            EnqueueText(transport, ProtocolInfoWire("[0, 1]", null));
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.ProtocolInfo));
+            Assert.That(
+                client
+                    .SendJoinRoom(new JoinRoomMessage("test_game", "Alice", "ABC123", 4))
+                    .Accepted,
+                Is.True
+            );
+            EnqueueText(transport, RoomJoinedWire());
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.RoomJoined));
+            Assert.That(client.Snapshot.GameDataCodecs, Is.EqualTo(GameDataCodecSet.All));
         }
 
         private static string ProtocolInfoWire(string? codecs, uint? maxOutbound)

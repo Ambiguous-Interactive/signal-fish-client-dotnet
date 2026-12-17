@@ -1432,6 +1432,9 @@ namespace SignalFish.Client.Async
                 else
                 {
                     _transport = fresh;
+
+                    // A codec frame must fit this transport's cap, not the last one's.
+                    _deliveryGate.SetClientFrameCap(fresh);
                     _machine.Apply(SessionEvent.From(SessionEventKind.TransportReady));
                     long now = _clock.ElapsedMilliseconds;
                     _lastServerFrameMs = now;

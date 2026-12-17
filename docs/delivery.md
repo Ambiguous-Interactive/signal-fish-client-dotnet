@@ -159,11 +159,12 @@ Sending (`SendBinaryGameData`):
   is smaller. The frame bound is 65,534 bytes (the largest frame that
   every SDK's transports send), or the transport's outbound cap when
   that is smaller (`WebSocketTransport` and `SignalFishWebGLTransport`
-  name their cap; the client knows no cap of another transport). With
-  the defaults, the limit is 65,123 bytes, the same as in the Rust SDK.
-  Such a payload goes as `zstd` when that shrinks it, else plain, and
-  the next stream frame is a reset. A payload that fits the frame cap
-  without a codec thus fits it with one.
+  name their cap; the client knows no cap of another transport). The
+  async client reads the cap again from each transport that a reconnect
+  installs. With the defaults, the limit is 65,123 bytes, the same as in
+  the Rust SDK. Such a payload goes as `zstd` when that shrinks it, else
+  plain, and the next stream frame is a reset. A payload that fits the
+  frame cap without a codec thus fits it with one.
 - The stream starts over (a reset) when the client joins a room, when
   a new member joins, when the server relays another member's resync
   request, and after a server `Error`.
