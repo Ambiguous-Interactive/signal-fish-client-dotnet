@@ -57,9 +57,11 @@ guard consuming code with `#if UNITY_WEBGL`.
   max-throughput story.
 - **No `client-config` probe.** The browser cannot probe
   `GET /v2|v3/client-config`, so the receive bound defaults to the
-  protocol maximum (8 MiB, `SignalFishWebGLTransport.DefaultMaxReceiveBytes`)
-  instead of the server's advertised outbound limit; both constructors
-  accept explicit overrides.
+  protocol default (8 MiB, `SignalFishWebGLTransport.DefaultMaxReceiveBytes`)
+  instead of the server's advertised outbound limit. For a deployment
+  with a larger `max_outbound_message_size` (at most 64 MiB), pass that
+  value as `maxReceiveBytes`; a larger frame ends the connection with
+  close code 1009.
 - **64 KiB send cap** (`DefaultOutboundCapBytes`, the server inbound
   limit), mirroring `WebSocketTransport`.
 - **Game-data codecs are unverified on WebGL.** The bundled

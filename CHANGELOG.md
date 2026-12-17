@@ -132,6 +132,10 @@ changes (CI, tests, tooling, docs) are not listed.
   no longer refuses those frames. Before `ProtocolInfo`, and when it
   gives no value (negotiated v2), `MaxFrameBytes` is the cap as before.
   (#178)
+- `WebSocketTransport` now uses a `client-config` value above 8 MiB (up
+  to the protocol bound of 64 MiB) as its receive bound. Before, it
+  ignored such a value and closed the connection with 1009 on a frame
+  above 8 MiB. (#178)
 - On the async client, a `SendAuthenticate` refused with
   `SendBufferFull` no longer replaces the game-data format (and
   capabilities) that the already queued handshake requested, so the
