@@ -779,10 +779,10 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
-        /// Replaces the sender-index table with a snapshot the engine
-        /// accepted. A snapshot the engine refused (an Observe verdict
-        /// that still proceeds) clears it instead: the table follows the
-        /// accountability baseline.
+        /// Replaces the sender-index table with a snapshot that applies,
+        /// as the Rust SDK does: one the engine accepted, or one it refused
+        /// under Observe, which still proceeds. A suppressed snapshot never
+        /// applies and clears the table.
         /// </summary>
         private void ApplySnapshotIndexes(
             IReadOnlyList<PlayerInfo>? players,
@@ -794,7 +794,7 @@ namespace SignalFish.Client.V3
                 return;
             }
 
-            if (verdict.Diagnostic == null)
+            if (!verdict.Suppress)
             {
                 _senderIndexes.Replace(players);
             }

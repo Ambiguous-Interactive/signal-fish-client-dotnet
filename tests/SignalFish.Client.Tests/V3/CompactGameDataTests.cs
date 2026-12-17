@@ -111,6 +111,16 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(gate.OnProtocolInfo(3, CanonicalFormats, null, out _), Is.True);
             gate.NoteRequestedCapabilities(CompactRequest);
             Assert.That(gate.IsCompactGameDataNegotiated, Is.False);
+
+            /* A later ProtocolInfo with another version settles negotiation
+               again; the late note must not count as a request then. */
+            Assert.That(gate.OnProtocolInfo(2, CanonicalFormats, null, out _), Is.True);
+            Assert.That(
+                gate.OnProtocolInfo(3, CanonicalFormats, CompactEcho, out string? refusal),
+                Is.False
+            );
+            Assert.That(refusal, Does.Contain("unrequested compact_game_data"));
+            Assert.That(gate.IsCompactGameDataNegotiated, Is.False);
         }
 
         /*
@@ -530,6 +540,42 @@ namespace SignalFish.Client.Tests.V3
                 Is.EqualTo(SenderIndexStatus.Live),
                 "the table kept its baseline"
             );
+        }
+
+        [Test]
+        public void ObservedSnapshotTheEngineRefusedStillReplacesTheTable()
+        {
+            /* The engine refuses a snapshot that lists one player twice. Under
+               Observe the snapshot still applies, so its indexes resolve, as in
+               the Rust SDK; a suppressed snapshot never applies. */
+            DeliveryGate observe = CompactGate(DeliveryViolationPolicy.Observe);
+            GateVerdict observed = observe.RebaselineSnapshot(
+                new List<PlayerInfo> { Player(PlayerB, 1, 0, 10), Player(PlayerB, 1, 0, 11) },
+                "SpectatorJoined"
+            );
+            Assert.That(observed.Diagnostic, Is.Not.Null);
+            Assert.That(observed.Suppress, Is.False);
+            Assert.That(
+                observe.SenderIndexes.StatusOf(10),
+                Is.Not.EqualTo(default(SenderIndexStatus))
+            );
+            FrameTranslation frame = Feed(
+                observe,
+                Server(GameDataFormatToken.Json, GameDataClass.Reliable, 0, 11, 1, JsonPayload)
+            );
+            Assert.That(
+                frame.Violation.Diagnostic ?? string.Empty,
+                Does.Not.Contain("unknown sender_index")
+            );
+            Assert.That(frame.Event.GameData.FromPlayer, Is.EqualTo(PlayerB));
+
+            DeliveryGate quarantine = CompactGate(DeliveryViolationPolicy.Quarantine);
+            GateVerdict suppressed = quarantine.RebaselineSnapshot(
+                new List<PlayerInfo> { Player(PlayerB, 1, 0, 10), Player(PlayerB, 1, 0, 11) },
+                "SpectatorJoined"
+            );
+            Assert.That(suppressed.Suppress, Is.True);
+            Assert.That(quarantine.SenderIndexes.Count, Is.EqualTo(0));
         }
 
         [Test]
