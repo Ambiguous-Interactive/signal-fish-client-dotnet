@@ -491,6 +491,38 @@ namespace SignalFish.Client.Tests.V3
         */
 
         [Test]
+        public void EscapedCodecKeysReadAsTheirDecodedNames()
+        {
+            string json =
+                "{\"id\": \""
+                + Own
+                + "\", \"name\": \"p\", \"is_authority\": false, \"is_ready\": false, "
+                + "\"epoch\": 1, \"seq\": 0, \""
+                + Escaped("sender_index")
+                + "\": 5, \""
+                + Escaped("game_data_codecs")
+                + "\": [0, 1], \""
+                + Escaped("game_data_format")
+                + "\": \"message_pack\"}";
+            Assert.That(
+                PlayerInfo.TryDecode(Encoding.UTF8.GetBytes(json), out PlayerInfo player),
+                Is.True
+            );
+            Assert.That(player.SenderIndex, Is.EqualTo(5u));
+            Assert.That(player.GameDataCodecs, Is.EqualTo(GameDataCodecSet.All));
+            Assert.That(player.GameDataFormat, Is.EqualTo("message_pack"));
+
+            // An escaped key that decodes to a longer name is another key.
+            string longer = json.Replace(
+                Escaped("game_data_codecs"),
+                Escaped("game_data_codecsX"),
+                StringComparison.Ordinal
+            );
+            Assert.That(PlayerInfo.TryDecode(Encoding.UTF8.GetBytes(longer), out player), Is.True);
+            Assert.That(player.GameDataCodecs, Is.Null);
+        }
+
+        [Test]
         public void AZstdFrameDecodesIntoGameDataWithTheFrameSeq()
         {
             Pipeline pipeline = new Pipeline();
@@ -1690,6 +1722,18 @@ namespace SignalFish.Client.Tests.V3
             }
 
             return payload;
+        }
+
+        /// <summary>Every character of <paramref name="name"/> as a JSON <c>\\u</c> escape.</summary>
+        private static string Escaped(string name)
+        {
+            StringBuilder escaped = new StringBuilder(name.Length * 6);
+            foreach (char c in name)
+            {
+                escaped.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+            }
+
+            return escaped.ToString();
         }
 
         private static string Header(byte[] wire)

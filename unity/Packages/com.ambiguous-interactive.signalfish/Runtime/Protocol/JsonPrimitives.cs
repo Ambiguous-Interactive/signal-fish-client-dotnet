@@ -940,7 +940,8 @@ namespace SignalFish.Client.Protocol
         /// <summary>
         /// Compares a scanned key (quotes stripped) against an ASCII wire
         /// name. Known names are plain ASCII, so only escapes that resolve to
-        /// single ASCII bytes can match.
+        /// single ASCII bytes can match. The key is compared as it decodes,
+        /// so an escaped spelling of any length matches its decoded name.
         /// </summary>
         internal static bool KeyEquals(
             ReadOnlySpan<byte> keyInner,
@@ -953,38 +954,35 @@ namespace SignalFish.Client.Protocol
                 return keyInner.SequenceEqual(asciiName);
             }
 
-            if (keyInner.Length > 64)
-            {
-                return false;
-            }
-
-            Span<byte> decoded = stackalloc byte[64];
-            int written = 0;
+            int matched = 0;
             int i = 0;
             while (i < keyInner.Length)
             {
-                if (written >= asciiName.Length)
+                if (matched >= asciiName.Length)
                 {
                     return false;
                 }
 
+                int ch;
                 if (keyInner[i] != (byte)'\\')
                 {
-                    decoded[written++] = keyInner[i];
+                    ch = keyInner[i];
                     i++;
-                    continue;
+                }
+                else
+                {
+                    ch = DecodeSimpleEscape(keyInner, ref i);
                 }
 
-                int ch = DecodeSimpleEscape(keyInner, ref i);
-                if (ch < 0)
+                if (ch < 0 || ch != asciiName[matched])
                 {
                     return false;
                 }
 
-                decoded[written++] = (byte)ch;
+                matched++;
             }
 
-            return decoded.Slice(0, written).SequenceEqual(asciiName);
+            return matched == asciiName.Length;
         }
 
         /// <summary>
