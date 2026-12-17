@@ -827,10 +827,15 @@ namespace SignalFish.Client.Async
         /// leave goes out first and the teardown waits for its typed
         /// confirmation (or aborts at the budget, whichever comes first —
         /// a pending directed operation or a full command queue skips the
-        /// stage). The transport is disposed either way, which is an
-        /// abrupt socket close on the wire; only the leave sequencing is
-        /// graceful. A zero budget, a session already terminal, and a
-        /// client never connected all tear down immediately. The final
+        /// stage). The leave is queued behind the commands queued before
+        /// it, so the driver sends those and the held game-data batch
+        /// before the leave. The transport is disposed either way, which
+        /// is an abrupt socket close on the wire; only the leave sequencing
+        /// is graceful. A zero budget, a session already terminal, a
+        /// client not in a room, and a client never connected all tear
+        /// down immediately and send nothing more: the queued commands, a
+        /// queued <see cref="FlushGameData"/> included, and the held
+        /// game-data batch are dropped. The final
         /// <c>Disconnected</c> is delivered exactly once: a policy
         /// session's last connection death delivers its own marker
         /// (synthesized at end-of-stream only if that marker could not be

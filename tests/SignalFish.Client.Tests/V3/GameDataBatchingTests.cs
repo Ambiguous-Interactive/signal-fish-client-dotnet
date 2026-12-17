@@ -620,6 +620,71 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public async Task AGracefulDisposeSendsTheHeldBatchBeforeTheLeave()
+        {
+            (SignalFishClient client, FakeTransport transport) = await AsyncClientAsync(
+                GameDataBatching.PerTick
+            );
+            List<byte[]> sent = new List<byte[]>();
+            for (int i = 0; i < 3; i++)
+            {
+                sent.Add(Message(i, 100));
+                Assert.That(client.SendBinaryGameData(sent[i]).Accepted, Is.True);
+            }
+
+            // In a room with a shutdown budget: the leave goes behind the held batch.
+            int text = transport.SentIsText.Count - transport.SentBinary.Count;
+            ValueTask dispose = client.DisposeAsync();
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(await transport.WaitSentTextAsync(text + 1, deadline.Token), Is.True);
+            IReadOnlyList<string> frames = transport.SentText;
+            IReadOnlyList<bool> isText = transport.SentIsText;
+            Assert.That(frames[^1], Is.EqualTo("{\"type\": \"LeaveRoom\"}"));
+            Assert.That(isText[^2], Is.False, "the held batch goes just before the leave");
+            Assert.That(transport.SentBinary, Has.Count.EqualTo(1));
+            Assert.That(Header(transport.SentBinary[0]), Is.EqualTo("8438"));
+            Assert.That(Decode(transport.SentBinary), Is.EqualTo(sent));
+
+            EnqueueText(
+                transport,
+                GoldenFixtures.ReadFirstLineOfType("v2-server-messages.jsonl", "RoomLeft")
+            );
+            await dispose;
+        }
+
+        [Test]
+        public async Task ADisposeThatIsNotGracefulSendsNothingMore()
+        {
+            (SignalFishClient client, FakeTransport transport) = await AsyncClientAsync(
+                GameDataBatching.PerTick,
+                shutdownTimeoutMilliseconds: 0
+            );
+
+            // Stall the wire, so that the next commands wait in the queue.
+            TaskCompletionSource<bool> wire = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            transport.HoldSendsUntil(wire);
+            int text = transport.SentIsText.Count - transport.SentBinary.Count;
+            Assert.That(client.SendPlayerReady().Accepted, Is.True);
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(await transport.WaitSentTextAsync(text + 1, deadline.Token), Is.True);
+            int frames = transport.SentIsText.Count;
+
+            // A zero shutdown budget: the held send and the queued flush are dropped.
+            Assert.That(client.SendBinaryGameData(Message(0, 100)).Accepted, Is.True);
+            Assert.That(client.FlushGameData().Accepted, Is.True);
+            await client.DisposeAsync();
+            wire.TrySetResult(true);
+            Assert.That(transport.SentIsText, Has.Count.EqualTo(frames));
+            Assert.That(transport.SentBinary, Is.Empty);
+        }
+
+        [Test]
         public async Task TheAsyncClientTimesAWindowItself()
         {
             VirtualClock clock = new VirtualClock();
@@ -704,14 +769,18 @@ namespace SignalFish.Client.Tests.V3
 
         private static async Task<(SignalFishClient, FakeTransport)> AsyncClientAsync(
             GameDataBatching batching,
-            VirtualClock? clock = null
+            VirtualClock? clock = null,
+            int shutdownTimeoutMilliseconds =
+                SignalFishClientOptions.DefaultShutdownTimeoutMilliseconds
         )
         {
             FakeTransport transport = new FakeTransport();
             SignalFishClient client = new SignalFishClient(
                 transport,
                 clock ?? new VirtualClock(),
-                new SignalFishClientOptions().WithGameDataBatching(batching)
+                new SignalFishClientOptions(
+                    shutdownTimeoutMilliseconds: shutdownTimeoutMilliseconds
+                ).WithGameDataBatching(batching)
             );
             await client.ConnectAsync(new Uri("ws://localhost:8080/v2/client"));
             Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.TransportReady));

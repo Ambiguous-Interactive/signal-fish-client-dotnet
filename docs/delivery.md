@@ -256,10 +256,23 @@ A message that fills a batch flushes it; a message too large for any
 batch goes alone, after the held batch.
 
 Held messages behave like queued commands when the connection ends:
-they are dropped with it. `DisposeAsync` does not send them, so call
-`FlushGameData()` first. A room operation flushes the batch before it,
+
+- A graceful `DisposeAsync` of the async client (in a room, with a
+  `ShutdownTimeoutMilliseconds` above zero, no pending room operation,
+  and room in the command queue) queues the leave behind the commands
+  already queued. The driver sends those commands and the held batch
+  before the leave.
+- Any other end sends nothing more, and drops the held messages and
+  the queued commands, a queued `FlushGameData()` included: a
+  connection loss, an async reconnect round, a dispose that is not
+  graceful (not in a room, a zero shutdown timeout, a pending room
+  operation, or a full command queue), and the polling client's
+  `DisposeAsync`.
+
+So `FlushGameData()` followed by `DisposeAsync()` is no sure way to
+send the held messages. To leave with them sent, call `SendLeaveRoom()`
+and wait for `RoomLeft`: a room operation flushes the batch before it,
 so the messages sent before `SendLeaveRoom()` go before `LeaveRoom`.
-An async reconnect round discards them.
 
 ## Delivery reports
 
