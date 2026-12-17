@@ -235,7 +235,9 @@ empty, and a teardown queues `Disconnected` behind it, so one drain
 after `DisposeAsync()` gives the rest of the batch and then
 `Disconnected`, with no `Poll()`. While the backlog blocks reads, a
 frame that waits in the transport counts as server activity, so the
-heartbeat timeout does not expire on a live server. See
+heartbeat timeout does not expire on a live server. A close or a failed
+receive is not activity: the next `Poll()` ends the session with that
+close, and its `Disconnected` waits behind the backlog. See
 [Events](events.md) for the
 full consumption contract and [Error Handling](errors.md) for failure
 handling.

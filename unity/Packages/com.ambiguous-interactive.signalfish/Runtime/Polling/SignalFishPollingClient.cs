@@ -669,7 +669,10 @@ namespace SignalFish.Client.Polling
         /// While a batch's events block intake, a frame that waits in the
         /// transport is server activity: the client, not the server, does
         /// not read. Liveness then does not count the wait as server
-        /// silence. With no frame waiting, the timeout runs as usual.
+        /// silence. With no frame waiting, the timeout runs as usual. A
+        /// close or a failed receive is the end of the connection, not
+        /// activity: the session ends at once with that close, and its
+        /// <c>Disconnected</c> event waits behind the batch's events.
         /// </summary>
         private void NoteBlockedIntake()
         {
@@ -678,9 +681,22 @@ namespace SignalFish.Client.Polling
                 return;
             }
 
-            if (_pendingReceive!.IsCompleted)
+            Task<TransportFrame> pending = _pendingReceive!;
+            if (!pending.IsCompleted)
+            {
+                return;
+            }
+
+            if (pending.IsCompletedSuccessfully && !pending.Result.IsClose)
             {
                 _lastServerFrameMs = _clock.ElapsedMilliseconds;
+                return;
+            }
+
+            // A failed receive tears the session down in the take; a close frame does in its processing.
+            if (TryTakeFrame(out TransportFrame close))
+            {
+                ProcessFrame(close);
             }
         }
 

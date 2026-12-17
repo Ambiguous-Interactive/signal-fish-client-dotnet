@@ -1516,6 +1516,74 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(last[7].Kind, Is.EqualTo(PollEventKind.Disconnected));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AConnectionEndBehindABatchBacklogEndsTheSessionAfterTheBatch(
+            bool closeFrame
+        )
+        {
+            VirtualClock clock = new VirtualClock();
+            (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
+                new PollingClientOptions(eventCapacity: 4),
+                clock: clock
+            );
+            byte[][] messages = new byte[7][];
+            for (int i = 0; i < messages.Length; i++)
+            {
+                messages[i] = new byte[] { 0x90, (byte)i };
+            }
+
+            transport.Enqueue(
+                ServerFrame(
+                    GameDataFormatToken.MessagePack,
+                    GameDataClass.Reliable,
+                    0,
+                    43,
+                    CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true),
+                    ZstdBody(Batch(messages))
+                ),
+                isText: false
+            );
+            Assert.That(client.Poll(), Is.EqualTo(1));
+
+            // The game does not drain, and the receive behind the backlog completes with a close or fails.
+            if (closeFrame)
+            {
+                transport.Abort(4003);
+            }
+            else
+            {
+                transport.FailPendingReceive(4003);
+            }
+
+            /*
+                The end of the connection is no server activity: the next
+                poll ends the session with the close's own code, and no
+                liveness window applies.
+            */
+            Assert.That(client.Poll(), Is.Zero);
+            Assert.That(client.IsConnected, Is.False);
+            Assert.That(client.Phase, Is.EqualTo(ConnectionPhase.Terminal));
+
+            // The drain emits the whole batch first, then Disconnected.
+            List<PollEvent> events = Drain(client);
+            Assert.That(events, Has.Count.EqualTo(8));
+            for (int i = 0; i < messages.Length; i++)
+            {
+                Assert.That(events[i].Kind, Is.EqualTo(PollEventKind.GameData));
+                Assert.That(events[i].GameData.Payload.ToArray(), Is.EqualTo(messages[i]));
+            }
+
+            Assert.That(events[7].Kind, Is.EqualTo(PollEventKind.Disconnected));
+            Assert.That(events[7].Close.Code, Is.EqualTo(4003));
+
+            // After the drain the client stays terminal, and nothing more surfaces.
+            clock.Advance(60_000);
+            Assert.That(client.Poll(), Is.Zero);
+            Assert.That(Drain(client), Is.Empty);
+            Assert.That(client.IsConnected, Is.False);
+        }
+
         [Test]
         public async Task PollingClientSendsAResyncAndRepeatsItEverySecond()
         {
