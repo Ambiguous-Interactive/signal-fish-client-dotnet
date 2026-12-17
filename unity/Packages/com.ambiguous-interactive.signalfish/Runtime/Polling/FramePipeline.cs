@@ -1062,10 +1062,13 @@ namespace SignalFish.Client.Polling
                     }
 
                     /*
-                        The roster feed rides the accepted frame (Rust parity:
-                        a gate-refused departure updates no client state —
-                        under Observe the violation surfaces and the frame
-                        still proceeds).
+                        The roster feed rides a frame that the gate lets
+                        through. Under Disconnect and Quarantine a refused
+                        departure updates no client state. Under Observe its
+                        violation surfaces and the frame still reaches the
+                        roster and the event, but the sender-index table and
+                        the codec state change only for an accepted leave
+                        (see DeliveryGate.NotePlayerLeft).
                     */
                     machine.OnPlayerLeft(playerLeft.PlayerId);
                     return PollEvent.FromPlayerLeft(playerLeft.PlayerId, envelope.Raw);

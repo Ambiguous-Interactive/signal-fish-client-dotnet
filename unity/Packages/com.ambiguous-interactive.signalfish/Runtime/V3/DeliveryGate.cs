@@ -776,7 +776,8 @@ namespace SignalFish.Client.V3
         /// Feeds a joined player's incarnation baseline. On a compact
         /// connection the player must carry an unused
         /// <c>sender_index</c>; a refused index never applies, under
-        /// every policy.
+        /// every policy. Only a join that the engine accepts changes the
+        /// sender-index table and the codec state.
         /// </summary>
         internal GateVerdict NotePlayerJoined(in PlayerInfo player)
         {
@@ -801,11 +802,11 @@ namespace SignalFish.Client.V3
                 return default;
             }
 
-            GateVerdict verdict = Settle(
-                _engine.NotePlayerJoined(baseline, out string? diagnostic),
-                diagnostic
-            );
-            if (_compactGameData && !verdict.Suppress)
+            bool accepted = _engine.NotePlayerJoined(baseline, out string? diagnostic);
+            GateVerdict verdict = Settle(accepted, diagnostic);
+
+            // A refused announcement (Observe) surfaces, but names no incarnation the engine tracks.
+            if (_compactGameData && accepted)
             {
                 _senderIndexes.Join(player, _engine);
 
@@ -818,8 +819,10 @@ namespace SignalFish.Client.V3
 
         /// <summary>
         /// Feeds a departed player's terminal watermark. On a compact
-        /// connection the incarnation's index becomes departed, and stays
-        /// resolvable until its frames and gaps cover <c>final_seq</c>.
+        /// connection an accepted leave makes the incarnation's index
+        /// departed, and the index stays resolvable until its frames and
+        /// gaps cover <c>final_seq</c>. A refused leave changes no sender
+        /// index and no codec state.
         /// </summary>
         internal GateVerdict NotePlayerLeft(Guid playerId, uint? epoch, ulong? finalSeq)
         {
@@ -830,24 +833,17 @@ namespace SignalFish.Client.V3
                 out string? diagnostic
             );
             GateVerdict verdict = Settle(accepted, diagnostic);
-            if (_compactGameData && !verdict.Suppress)
-            {
-                uint? index = _senderIndexes.IndexOf(playerId, epoch);
-                if (accepted)
-                {
-                    _codecs.PlayerLeft(playerId, index);
-                }
-                else if (index.HasValue)
-                {
-                    /*
-                        A refused leave (Observe) can name an older
-                        incarnation: the player's live member stays in
-                        the codec selection. The named incarnation ends,
-                        as the table departs it below.
-                    */
-                    _codecs.EndIncarnation(index.GetValueOrDefault());
-                }
 
+            /*
+                A refused leave (Observe) surfaces, but the engine holds no
+                terminal watermark for it: a departed index would retire at
+                once, and the live incarnation's next frames would name an
+                unknown index. A superseded incarnation retires at the first
+                frame of the newer one, as without the leave.
+            */
+            if (_compactGameData && accepted)
+            {
+                _codecs.PlayerLeft(playerId, _senderIndexes.IndexOf(playerId, epoch));
                 _senderIndexes.Leave(playerId, epoch, _engine);
                 PruneCodecSenders();
             }
@@ -885,8 +881,9 @@ namespace SignalFish.Client.V3
 
         /// <summary>
         /// Feeds a reconnected player's incarnation boundary. On a compact
-        /// connection the new index joins the table and supersedes the
-        /// old one.
+        /// connection an accepted reconnect adds the new index to the
+        /// table and supersedes the old one. A refused reconnect changes
+        /// no sender index and no codec state.
         /// </summary>
         internal GateVerdict NotePlayerReconnected(
             Guid playerId,
@@ -895,11 +892,11 @@ namespace SignalFish.Client.V3
             PlayerInfo? player = null
         )
         {
-            GateVerdict verdict = Settle(
-                _engine.NotePlayerReconnected(playerId, epoch, out string? diagnostic),
-                diagnostic
-            );
-            if (_compactGameData && !verdict.Suppress)
+            bool accepted = _engine.NotePlayerReconnected(playerId, epoch, out string? diagnostic);
+            GateVerdict verdict = Settle(accepted, diagnostic);
+
+            // A refused announcement (Observe) surfaces, but names no incarnation the engine tracks.
+            if (_compactGameData && accepted)
             {
                 uint? oldIndex = _senderIndexes.LiveIndex(playerId);
                 _senderIndexes.Reconnect(playerId, epoch, senderIndex, _engine);

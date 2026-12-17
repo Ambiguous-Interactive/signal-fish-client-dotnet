@@ -85,7 +85,10 @@ reports the outcome. On such a connection:
   `PlayerReconnectedMessage.SenderIndex`). An index stays valid while the
   player's frames are still due: after a departure until `final_seq` is
   delivered or reported as a gap, and after a reconnect until the first
-  frame on the new index.
+  frame on the new index. A `PlayerJoined`, `PlayerReconnected`, or
+  `PlayerLeft` that delivery accountability refuses changes no sender
+  index and no codec state, under every policy. Under `Observe`, its
+  violation and its event still surface.
 
 The client refuses a broken frame stream:
 

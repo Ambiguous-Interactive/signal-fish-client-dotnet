@@ -919,6 +919,129 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void ARefusedStaleAnnouncementKeepsTheLiveIncarnation()
+        {
+            Pipeline pipeline = new Pipeline(policy: DeliveryViolationPolicy.Observe);
+            byte[] payload = Repetitive(200);
+
+            // The peer reconnects as index 3 without codecs and sends: epoch 1 is now stale.
+            FrameTranslation back = pipeline.FeedText(ReconnectedWire(2, 3, null));
+            Assert.That(back.HasViolation, Is.False, back.Violation.Diagnostic);
+            FrameTranslation sent = pipeline.Feed(PlainFrame(3, 1));
+            Assert.That(sent.HasViolation, Is.False, sent.Violation.Diagnostic);
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04")
+            );
+
+            // A stale join and a stale reconnect of epoch 1 with codecs: the engine refuses both.
+            FrameTranslation joined = pipeline.FeedText(
+                "{\"type\": \"PlayerJoined\", \"data\": {\"player\": "
+                    + PlayerJson(Peer, 5, "[0, 1]")
+                    + "}}"
+            );
+            Assert.That(joined.HasViolation, Is.True, "the engine refuses the stale join");
+            Assert.That(joined.Event.Kind, Is.EqualTo(PollEventKind.PlayerJoined));
+            FrameTranslation reconnected = pipeline.FeedText(ReconnectedWire(1, 6, "[0, 1]"));
+            Assert.That(
+                reconnected.HasViolation,
+                Is.True,
+                "the engine refuses the stale reconnect"
+            );
+            Assert.That(reconnected.Event.Kind, Is.EqualTo(PollEventKind.PlayerReconnected));
+
+            // Observe surfaces them, but neither changes the table or the codec state.
+            Assert.That(pipeline.Gate.SenderIndexes.LiveIndex(PlayerB), Is.EqualTo(3u));
+            Assert.That(pipeline.Gate.SenderIndexes.Contains(5), Is.False);
+            Assert.That(pipeline.Gate.SenderIndexes.Contains(6), Is.False);
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04"),
+                "the live peer decodes no codec"
+            );
+            FrameTranslation next = pipeline.Feed(PlainFrame(3, 2));
+            Assert.That(next.HasViolation, Is.False, next.Violation.Diagnostic);
+            Assert.That(next.Event.Kind, Is.EqualTo(PollEventKind.GameData));
+        }
+
+        [Test]
+        public void AnAcceptedNewIncarnationUpdatesTheTableAndTheCodecs()
+        {
+            Pipeline pipeline = new Pipeline(policy: DeliveryViolationPolicy.Observe);
+            byte[] payload = Repetitive(200);
+
+            // A reconnect without codecs supersedes index 1, and no codec fits the room.
+            FrameTranslation first = pipeline.FeedText(ReconnectedWire(2, 3, null));
+            Assert.That(first.HasViolation, Is.False, first.Violation.Diagnostic);
+            Assert.That(pipeline.Gate.SenderIndexes.LiveIndex(PlayerB), Is.EqualTo(3u));
+            Assert.That(
+                pipeline.Gate.SenderIndexes.StatusOf(1),
+                Is.EqualTo(SenderIndexStatus.Superseded)
+            );
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04")
+            );
+
+            // A new codec player joins, and the peer reconnects again with codecs: the stream resets.
+            FrameTranslation joined = pipeline.FeedText(
+                "{\"type\": \"PlayerJoined\", \"data\": {\"player\": "
+                    + PlayerJson("00000000-0000-0000-0000-00000000000c", 4, "[0, 1]")
+                    + "}}"
+            );
+            Assert.That(joined.HasViolation, Is.False, joined.Violation.Diagnostic);
+            FrameTranslation second = pipeline.FeedText(ReconnectedWire(3, 5, "[0, 1]"));
+            Assert.That(second.HasViolation, Is.False, second.Violation.Diagnostic);
+            Assert.That(
+                pipeline.Gate.SenderIndexes.StatusOf(4),
+                Is.EqualTo(SenderIndexStatus.Live)
+            );
+            Assert.That(pipeline.Gate.SenderIndexes.LiveIndex(PlayerB), Is.EqualTo(5u));
+            Assert.That(
+                pipeline.Gate.SenderIndexes.StatusOf(3),
+                Is.EqualTo(SenderIndexStatus.Superseded)
+            );
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("8430")
+            );
+        }
+
+        [Test]
+        public void ARefusedLeaveKeepsTheLiveIncarnation()
+        {
+            Pipeline pipeline = new Pipeline(policy: DeliveryViolationPolicy.Observe);
+            List<byte[]> bodies = StreamBodies(Repetitive(100), Repetitive(100));
+            Assert.That(
+                pipeline.Feed(StreamFrame(43, 1, bodies[0])).Event.Kind,
+                Is.EqualTo(PollEventKind.GameData)
+            );
+
+            // A leave of the live epoch whose final_seq moved backward: the engine refuses it.
+            FrameTranslation refused = pipeline.FeedText(LeftWire(1, 40));
+            Assert.That(refused.HasViolation, Is.True, "the engine refuses the leave");
+            Assert.That(refused.IsClose, Is.False);
+            Assert.That(refused.Event.Kind, Is.EqualTo(PollEventKind.PlayerLeft));
+            Assert.That(
+                pipeline.Gate.SenderIndexes.StatusOf(1),
+                Is.EqualTo(SenderIndexStatus.Live)
+            );
+
+            // The live incarnation's next stream frame still resolves and decodes.
+            FrameTranslation next = pipeline.Feed(StreamFrame(44, null, bodies[1]));
+            Assert.That(next.HasViolation, Is.False, next.Violation.Diagnostic);
+            Assert.That(next.Event.Kind, Is.EqualTo(PollEventKind.GameData));
+
+            // Its stream can still recover: an accepted unsupported_format gap starts a recovery.
+            FrameTranslation gap = pipeline.FeedText(
+                GapReport(45, 46, "unsupported_format", reliableUnsupported: 2)
+            );
+            Assert.That(gap.HasViolation, Is.False, gap.Violation.Diagnostic);
+            Assert.That(pipeline.Gate.TryTakeCodecResync(0, out uint index), Is.True);
+            Assert.That(index, Is.EqualTo(1u));
+        }
+
+        [Test]
         public void APlainFrameThatRetiresAnIndexDropsItsCodecState()
         {
             Pipeline pipeline = new Pipeline();
@@ -1582,6 +1705,50 @@ namespace SignalFish.Client.Tests.V3
                 + ", \"final_seq\": "
                 + finalSeq
                 + "}}";
+        }
+
+        private static string ReconnectedWire(uint epoch, uint index, string? codecs)
+        {
+            string player =
+                "{\"id\": \""
+                + Peer
+                + "\", \"name\": \"p\", \"is_authority\": false, \"is_ready\": false, "
+                + "\"epoch\": "
+                + epoch
+                + ", \"seq\": 0, \"sender_index\": "
+                + index;
+            if (codecs is not null)
+            {
+                player +=
+                    ", \"game_data_codecs\": "
+                    + codecs
+                    + ", \"game_data_format\": \"message_pack\"";
+            }
+
+            return "{\"type\": \"PlayerReconnected\", \"data\": {\"player_id\": \""
+                + Peer
+                + "\", \"epoch\": "
+                + epoch
+                + ", \"sender_index\": "
+                + index
+                + ", \"player\": "
+                + player
+                + "}}}";
+        }
+
+        private static byte[] PlainFrame(uint index, ulong seq)
+        {
+            CompactGameDataFrame frame = CompactGameDataFrame.ServerBroadcast(
+                GameDataFormatToken.MessagePack,
+                GameDataClass.Reliable,
+                0,
+                index,
+                seq,
+                new byte[] { 0x90 }
+            );
+            ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>();
+            Assert.That(frame.TryEncodeServer(output, out _), Is.True);
+            return output.WrittenSpan.ToArray();
         }
 
         private static string RoomJoinedWire()
