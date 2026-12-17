@@ -70,7 +70,10 @@ changes (CI, tests, tooling, docs) are not listed.
   `SenderIndex`, `GameDataCodecs`, and `GameDataFormat`. See the
   Delivery guide. (#174)
 - `SignalFishPollingClient` implements `IAsyncDisposable`, so
-  `await using` works. (#174)
+  `await using` works, and its `DisposeAsync` completes when the
+  transport's disposal completes. A codec batch with more messages than
+  the event ring holds waits in a backlog that `DrainEvents` yields and
+  `PendingEventCount` counts. (#174)
 - `SendBinaryGameData(payload, classification, key)` on both clients
   sends classified binary game data. The latest and volatile classes
   need compact game data; without it they are refused with the new

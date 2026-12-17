@@ -1039,9 +1039,10 @@ namespace SignalFish.Client.Tests.V3
                 isText: false
             );
             List<byte[]> seen = new List<byte[]>();
-            for (int poll = 0; poll < 10 && seen.Count < 8; poll++)
+            Assert.That(client.Poll(), Is.EqualTo(1), "the batch blocks the next frame");
+            Assert.That(client.PendingEventCount, Is.EqualTo(7), "the ring and the backlog");
+            for (int poll = 0; poll < 3 && seen.Count < 8; poll++)
             {
-                client.Poll();
                 foreach (PollEvent pollEvent in Drain(client))
                 {
                     Assert.That(
@@ -1051,6 +1052,13 @@ namespace SignalFish.Client.Tests.V3
                     );
                     seen.Add(pollEvent.GameData.Payload.ToArray());
                 }
+
+                Assert.That(
+                    seen,
+                    Has.Count.EqualTo(poll == 0 ? 7 : 8),
+                    "one drain takes the batch"
+                );
+                client.Poll();
             }
 
             Assert.That(seen, Has.Count.EqualTo(8));
@@ -1079,18 +1087,89 @@ namespace SignalFish.Client.Tests.V3
             );
             client.Poll();
             await client.DisposeAsync();
+            Assert.That(client.PendingEventCount, Is.EqualTo(8));
+
+            // One drain after the dispose, with no poll, gives the batch and then Disconnected.
             List<PollEventKind> kinds = new List<PollEventKind>();
-            for (int poll = 0; poll < 10; poll++)
+            foreach (PollEvent pollEvent in Drain(client))
             {
-                client.Poll();
-                foreach (PollEvent pollEvent in Drain(client))
-                {
-                    kinds.Add(pollEvent.Kind);
-                }
+                kinds.Add(pollEvent.Kind);
             }
 
             Assert.That(kinds, Has.Count.EqualTo(8));
+            Assert.That(kinds.GetRange(0, 7), Is.All.EqualTo(PollEventKind.GameData));
             Assert.That(kinds[7], Is.EqualTo(PollEventKind.Disconnected));
+            Assert.That(client.PendingEventCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task ABatchBacklogDoesNotCountAsServerSilence()
+        {
+            VirtualClock clock = new VirtualClock();
+            (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
+                new PollingClientOptions(eventCapacity: 4),
+                clock: clock
+            );
+            byte[][] messages = new byte[7][];
+            for (int i = 0; i < messages.Length; i++)
+            {
+                messages[i] = new byte[] { 0x90, (byte)i };
+            }
+
+            byte[] batch = ServerFrame(
+                GameDataFormatToken.MessagePack,
+                GameDataClass.Reliable,
+                0,
+                43,
+                CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true),
+                ZstdBody(Batch(messages))
+            );
+            transport.Enqueue(batch, isText: false);
+            transport.Enqueue(
+                ServerFrame(
+                    GameDataFormatToken.MessagePack,
+                    GameDataClass.Reliable,
+                    0,
+                    44,
+                    null,
+                    new byte[] { 0x90, 0x63 }
+                ),
+                isText: false
+            );
+
+            // The game does not drain; a frame waits behind the backlog past the liveness window.
+            Assert.That(client.Poll(), Is.EqualTo(1));
+            clock.Advance(60_000);
+            Assert.That(client.Poll(), Is.Zero);
+            Assert.That(client.IsConnected, Is.True, "a waiting frame is not server silence");
+            List<PollEvent> events = Drain(client);
+            client.Poll();
+            events.AddRange(Drain(client));
+            Assert.That(events, Has.Count.EqualTo(8));
+            Assert.That(
+                events[7].GameData.Payload.ToArray(),
+                Is.EqualTo(new byte[] { 0x90, 0x63 })
+            );
+
+            // With no frame waiting, the backlog does not stop the timeout.
+            transport.Enqueue(
+                ServerFrame(
+                    GameDataFormatToken.MessagePack,
+                    GameDataClass.Reliable,
+                    0,
+                    45,
+                    CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true),
+                    ZstdBody(Batch(messages))
+                ),
+                isText: false
+            );
+            Assert.That(client.Poll(), Is.EqualTo(1));
+            clock.Advance(60_000);
+            client.Poll();
+            Assert.That(client.IsConnected, Is.False);
+            List<PollEvent> last = Drain(client);
+            Assert.That(last, Has.Count.EqualTo(8));
+            Assert.That(last[7].Kind, Is.EqualTo(PollEventKind.Disconnected));
         }
 
         [Test]

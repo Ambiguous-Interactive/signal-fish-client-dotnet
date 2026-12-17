@@ -135,7 +135,7 @@ if (!send.Accepted)
 ```
 
 `DisposeAsync()` tears the session down (idempotent) and disposes the
-transport. The polling client never reconnects on its own; capture
+transport. It completes when the transport's disposal completes. The polling client never reconnects on its own; capture
 `ReconnectContext.TryCapture` baselines and drive
 [manual reconnection](client-api.md#reconnection) yourself.
 
@@ -228,9 +228,14 @@ backpressure, so a stalled consumer shows up as transport backlog rather
 than lost gameplay. Two ring slots are always reserved so a teardown on a
 full ring still delivers the one event the game cannot reconstruct from
 `Snapshot`: the terminal `Disconnected`. A codec batch with more messages
-than the ring has room for parks the rest in a backlog that the next
-`Poll()` moves into the ring first; no new transport frame is consumed
-until the backlog is empty, and a teardown queues `Disconnected` behind
-it. See [Events](events.md) for the
+than the ring has room for parks the rest in a backlog. `DrainEvents()`
+yields the backlog after the ring, in order, and `PendingEventCount`
+counts it. No new transport frame is consumed until the backlog is
+empty, and a teardown queues `Disconnected` behind it, so one drain
+after `DisposeAsync()` gives the rest of the batch and then
+`Disconnected`, with no `Poll()`. While the backlog blocks reads, a
+frame that waits in the transport counts as server activity, so the
+heartbeat timeout does not expire on a live server. See
+[Events](events.md) for the
 full consumption contract and [Error Handling](errors.md) for failure
 handling.

@@ -1,7 +1,6 @@
 namespace SignalFish.Client.Polling
 {
     using System;
-    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using SignalFish.Client.Core;
@@ -64,7 +63,7 @@ namespace SignalFish.Client.Polling
         public PendingRoomOperation PendingOperation => _machine.PendingOperation;
 
         /// <summary>Gets the number of events waiting to be drained.</summary>
-        public int PendingEventCount => _events.Count;
+        public int PendingEventCount => _events.Count + _events.OverflowCount;
 
         private readonly ITransport _transport;
         private readonly ISignalFishClock _clock;
@@ -73,14 +72,8 @@ namespace SignalFish.Client.Polling
         private readonly EventRingBuffer _events;
         private readonly FrameBufferWriter _sendBuffer;
         private readonly DeliveryGate _deliveryGate;
-
-        /*
-            The events of a game-data codec batch that did not fit the
-            ring: drained into it, in order, before any new frame is taken.
-        */
-        private readonly Queue<PollEvent> _backlog = new Queue<PollEvent>();
-
         private Task<TransportFrame>? _pendingReceive;
+        private Task _transportCleanup = Task.CompletedTask;
         private bool _connectCalled;
         private bool _terminal;
         private volatile bool _sendFailed;
@@ -98,7 +91,7 @@ namespace SignalFish.Client.Polling
             _clock = clock ?? throw new ArgumentNullException(nameof(clock));
             _options = options ?? new PollingClientOptions();
             _machine = new SignalFishStateMachine();
-            _events = new EventRingBuffer(_options.EventCapacity);
+            _events = new EventRingBuffer(_options.EventCapacity, _options.EventCapacity - 2);
             _sendBuffer = new FrameBufferWriter();
             _deliveryGate = new DeliveryGate(_options.ViolationPolicy);
             if (transport is WebSocketTransport webSocket)
@@ -151,7 +144,7 @@ namespace SignalFish.Client.Polling
         public int Poll()
         {
             int regularEventCap = _options.EventCapacity - 2;
-            DrainBacklog(regularEventCap);
+            _events.Refill();
             if (_terminal)
             {
                 return 0;
@@ -174,7 +167,7 @@ namespace SignalFish.Client.Polling
             int frames = 0;
             while (
                 frames < _options.MaxFramesPerPoll
-                && _backlog.Count == 0
+                && _events.OverflowCount == 0
                 && _events.Count < regularEventCap
                 && TryTakeFrame(out TransportFrame frame)
             )
@@ -185,6 +178,11 @@ namespace SignalFish.Client.Polling
                 {
                     break;
                 }
+            }
+
+            if (!_terminal)
+            {
+                NoteBlockedIntake();
             }
 
             if (!_terminal)
@@ -200,7 +198,10 @@ namespace SignalFish.Client.Polling
         /// Starts a drain walk over the pending events (oldest first).
         /// Enumerate to consume: <c>foreach (PollEvent ev in
         /// client.DrainEvents()) { ... }</c>; breaking early keeps the
-        /// unconsumed tail for the next drain.
+        /// unconsumed tail for the next drain. The walk includes the
+        /// events of a codec batch that did not fit the ring, and the
+        /// terminal <c>Disconnected</c> behind them, so a drain after
+        /// <see cref="DisposeAsync"/> needs no <see cref="Poll"/>.
         /// </summary>
         public EventDrain DrainEvents()
         {
@@ -209,6 +210,8 @@ namespace SignalFish.Client.Polling
 
         /// <summary>
         /// Tears the session down (idempotent) and disposes the transport.
+        /// Completes when the transport's disposal completes (the same
+        /// task when a poll already tore the session down).
         /// </summary>
         public ValueTask DisposeAsync()
         {
@@ -216,7 +219,7 @@ namespace SignalFish.Client.Polling
 
             // Teardown already cleared the codec state; this releases the rest.
             _deliveryGate.Dispose();
-            return default;
+            return new ValueTask(_transportCleanup);
         }
 
         /// <summary>
@@ -654,43 +657,32 @@ namespace SignalFish.Client.Polling
 
             if (translated.MoreEvents is not null)
             {
-                int regularEventCap = _options.EventCapacity - 2;
+                // A batch's events beyond the ring's room wait in its overflow, in order.
                 for (int i = 0; i < translated.MoreEvents.Count; i++)
                 {
-                    if (_backlog.Count > 0 || _events.Count >= regularEventCap)
-                    {
-                        _backlog.Enqueue(translated.MoreEvents[i]);
-                    }
-                    else
-                    {
-                        _events.TryEnqueue(translated.MoreEvents[i]);
-                    }
+                    _events.Overflow(translated.MoreEvents[i]);
                 }
+
+                _events.Refill();
             }
         }
 
         /// <summary>
-        /// Moves backlogged batch events into the ring, oldest first, while
-        /// it has room (the terminal <c>Disconnected</c> queues behind
-        /// them).
+        /// While a batch's events block intake, a frame that waits in the
+        /// transport is server activity: the client, not the server, does
+        /// not read. Liveness then does not count the wait as server
+        /// silence. With no frame waiting, the timeout runs as usual.
         /// </summary>
-        private void DrainBacklog(int regularEventCap)
+        private void NoteBlockedIntake()
         {
-            while (_backlog.Count > 0)
+            if (_events.OverflowCount == 0 || !EnsurePendingReceive())
             {
-                // The terminal Disconnected may take a reserved slot.
-                bool terminal = _backlog.Peek().Kind == PollEventKind.Disconnected;
-                if (!terminal && _events.Count >= regularEventCap)
-                {
-                    return;
-                }
+                return;
+            }
 
-                if (!_events.TryEnqueue(_backlog.Peek()))
-                {
-                    return;
-                }
-
-                _backlog.Dequeue();
+            if (_pendingReceive!.IsCompleted)
+            {
+                _lastServerFrameMs = _clock.ElapsedMilliseconds;
             }
         }
 
@@ -846,17 +838,17 @@ namespace SignalFish.Client.Polling
             _terminal = true;
             _deliveryGate.ObserveTerminal();
             _machine.Apply(SessionEvent.From(SessionEventKind.Disconnected));
-            if (_backlog.Count > 0)
+            if (_events.OverflowCount > 0)
             {
                 // Last, behind the batch events still waiting for the ring.
-                _backlog.Enqueue(PollEvent.Disconnected(close));
+                _events.Overflow(PollEvent.Disconnected(close));
             }
             else
             {
                 _events.TryEnqueue(PollEvent.Disconnected(close));
             }
 
-            _ = DisposeTransportQuietlyAsync();
+            _transportCleanup = DisposeTransportQuietlyAsync();
         }
 
         private async Task DisposeTransportQuietlyAsync()
