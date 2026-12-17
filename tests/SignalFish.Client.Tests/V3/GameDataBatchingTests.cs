@@ -2,6 +2,7 @@ namespace SignalFish.Client.Tests.V3
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -696,14 +697,30 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(client.SendBinaryGameData(Message(1, 100)).Accepted, Is.True);
 
             /*
-                The driver holds both sends; the window's deadline wakes it.
-                It may take the sends after an advance (their wait starts
-                then), so the clock moves until the batch leaves.
+                The clock stays still until the driver took both sends from
+                the queue. A send joins the batch before the driver checks
+                the deadline, so the deadline cannot pass between them.
             */
-            bool sent = false;
-            for (int step = 0; step < 200 && !sent; step++)
+            Stopwatch waited = Stopwatch.StartNew();
+            while (
+                client.SendCapacity < client.MaxSendCapacity && waited.ElapsedMilliseconds < 60_000
+            )
             {
-                clock.Advance(20);
+                await Task.Delay(1);
+            }
+
+            Assert.That(client.SendCapacity, Is.EqualTo(client.MaxSendCapacity));
+            Assert.That(transport.SentBinary, Is.Empty, "the window holds both sends");
+
+            /*
+                The deadline passes once. A driver that parked after the
+                advance waits on a zero delay, which only an advance ends,
+                so later advances add no time: they only wake it.
+            */
+            clock.Advance(20);
+            bool sent = false;
+            while (!sent && waited.ElapsedMilliseconds < 60_000)
+            {
                 using CancellationTokenSource wait = new CancellationTokenSource(
                     TimeSpan.FromMilliseconds(50)
                 );
@@ -713,7 +730,7 @@ namespace SignalFish.Client.Tests.V3
                 }
                 catch (OperationCanceledException)
                 {
-                    sent = false;
+                    clock.Advance(0);
                 }
             }
 
