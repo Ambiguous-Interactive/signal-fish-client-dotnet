@@ -79,6 +79,18 @@ namespace SignalFish.Client.Tests.Transport
             }
         }
 
+        /// <summary>Gets, for each frame sent so far, in order, whether it was a text frame.</summary>
+        public IReadOnlyList<bool> SentIsText
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return new List<bool>(_sentKinds);
+                }
+            }
+        }
+
         /// <summary>
         /// Gets or sets the outbound frame cap: a larger frame throws, as
         /// <see cref="WebSocketTransport"/> throws, and never reaches the

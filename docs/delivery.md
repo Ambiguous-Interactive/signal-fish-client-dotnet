@@ -182,6 +182,98 @@ The client refuses a broken codec stream:
 | A `GameDataCodecResyncRequested` without negotiated codecs, outside a player membership, or without a valid `by` | A `ProtocolViolation`. |
 | A `ProtocolInfo` that lists codecs without echoing the capability, echoes it without `compact_game_data` or without a codec list, accepts none of the requested codecs, or changes the accepted codecs on a repeat | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
 
+## Game-data batching
+
+A codec connection can also send several binary game-data messages in
+one frame (server issue #2050). The messages share one header, one
+compressed body, and one WebSocket frame, so they compress against each
+other, and the server charges the frame once against its rate limits
+and gives it one `seq`. Receivers get each message as its own
+`GameData` event, in order. A held message waits, so batching is off by
+default. Choose a mode with `WithGameDataBatching` on
+`SignalFishClientOptions` or `PollingClientOptions`:
+
+| Mode | A held batch flushes |
+|---|---|
+| `GameDataBatching.Off` (default) | Never held: each message is its own frame. |
+| `GameDataBatching.PerTick` | At the end of the application's tick: at the start of the next `Poll()` of the polling client, or at `FlushGameData()` on the async client. |
+| `GameDataBatching.Window(maxDelay, maxBytes, maxMessages)` | When the oldest held message has waited `maxDelay` (1 ms to 1 s), or the decoded batch reaches `maxBytes` (64 B to 1 MiB) or `maxMessages` (2 to 4096). |
+
+```csharp
+// A game loop that polls once per frame.
+PollingClientOptions options = new PollingClientOptions()
+    .WithGameDataBatching(GameDataBatching.PerTick);
+
+// At most 20 ms of added delay.
+GameDataBatching window = GameDataBatching.Window(
+    TimeSpan.FromMilliseconds(20), 16 * 1024, 64);
+```
+
+What the client batches, and when a batch flushes early:
+
+- Only binary game data on a connection that negotiated
+  [game-data codecs](#game-data-codecs): a frame without a codec cannot
+  carry a batch. JSON game data, control messages, and the binary sends
+  of a connection without codecs go out at once, as before.
+- A batch holds messages of one delivery class and, for `Latest`, one
+  key (client sends are broadcasts, so a batch has one target). A send
+  of another class or key flushes the held batch first, and so does any
+  other command (a text message, a room operation, a signal, a ping),
+  so the order on the wire is the order of the calls. A send for which
+  the room selects no codec (a member without codecs) also goes at once.
+- The server treats a batch as one frame of its class: a `Latest` batch
+  is one value of its key, which a newer frame on the key supersedes
+  whole, and a dropped `Volatile` batch loses all of its messages.
+- `SendBinaryGameDataAndFlush(...)` adds a message and flushes the batch
+  with it, for a message that must not wait. `FlushGameData()` flushes
+  the batch. On the async client it queues a flush behind the sends
+  before it, and queues nothing when no send was held since the last
+  flush or since any other command (which flushes the batch itself).
+- The polling client sends a `PerTick` batch at the start of the next
+  `Poll()`, before the poll applies new room state, and a window's batch
+  at the first `Poll()` at or after its deadline. The polling client
+  otherwise sends on the call, so `PerTick` adds up to one tick of
+  delay there. The async client times a window itself and needs
+  `FlushGameData()` for `PerTick`.
+
+A flushed batch is framed when it leaves the client: at the flush on
+the polling client, and when the driver writes it on the async client.
+Two or more messages go as one `zstd_stream` frame for reliable sends
+that every other member decodes, otherwise as one `zstd` frame. A
+`zstd` batch that would not be smaller on the wire than its messages
+sent one by one goes as single frames instead, and so does a batch
+whose room no longer selects a codec. A batch stays within three
+limits:
+
+- the codec body limit (65,123 bytes with the defaults; see
+  [Game-data codecs](#game-data-codecs)), so the server never refuses
+  the frame as too large and every transport can send it;
+- the receivers' decode cap, `ProtocolInfo.MaxOutboundMessageSize`
+  (8 MiB when absent): no batch decodes past what its receivers accept;
+- 4,096 messages, the most a receiver splits out of one batch.
+
+A message that fills a batch flushes it; a message too large for any
+batch goes alone, after the held batch.
+
+Held messages behave like queued commands when the connection ends:
+
+- A graceful `DisposeAsync` of the async client (in a room, with a
+  `ShutdownTimeoutMilliseconds` above zero, no pending room operation,
+  and room in the command queue) queues the leave behind the commands
+  already queued. The driver sends those commands and the held batch
+  before the leave.
+- Any other end sends nothing more, and drops the held messages and
+  the queued commands, a queued `FlushGameData()` included: a
+  connection loss, an async reconnect round, a dispose that is not
+  graceful (not in a room, a zero shutdown timeout, a pending room
+  operation, or a full command queue), and the polling client's
+  `DisposeAsync`.
+
+So `FlushGameData()` followed by `DisposeAsync()` is no sure way to
+send the held messages. To leave with them sent, call `SendLeaveRoom()`
+and wait for `RoomLeft`: a room operation flushes the batch before it,
+so the messages sent before `SendLeaveRoom()` go before `LeaveRoom`.
+
 ## Delivery reports
 
 The server's `DeliveryReport` frame carries per-class counters for this

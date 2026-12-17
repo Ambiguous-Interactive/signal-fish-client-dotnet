@@ -70,6 +70,16 @@ namespace SignalFish.Client.Polling
         /// </summary>
         public bool GameDataCodecs { get; private set; } = true;
 
+        /// <summary>
+        /// Gets how the client batches its binary game data (default
+        /// <see cref="GameDataBatching.Off"/>): several messages in one
+        /// compact frame, on a connection that negotiated game-data codecs.
+        /// A per-tick batch leaves in the next <c>Poll</c>, and a window's batch
+        /// at the first <c>Poll</c> at or after its deadline. Set it with
+        /// <see cref="WithGameDataBatching"/>.
+        /// </summary>
+        public GameDataBatching GameDataBatching { get; private set; }
+
         /// <summary>Initializes the options; every parameter has the documented default.</summary>
         public PollingClientOptions(
             int maxFramesPerPoll = DefaultMaxFramesPerPoll,
@@ -148,6 +158,17 @@ namespace SignalFish.Client.Polling
         {
             PollingClientOptions copy = (PollingClientOptions)MemberwiseClone();
             copy.GameDataCodecs = enabled;
+            return copy;
+        }
+
+        /// <summary>
+        /// Returns a copy of these options with the given game-data
+        /// batching (see <see cref="GameDataBatching"/>).
+        /// </summary>
+        public PollingClientOptions WithGameDataBatching(GameDataBatching batching)
+        {
+            PollingClientOptions copy = (PollingClientOptions)MemberwiseClone();
+            copy.GameDataBatching = batching;
             return copy;
         }
     }

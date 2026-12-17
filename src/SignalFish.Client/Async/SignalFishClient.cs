@@ -1,6 +1,7 @@
 namespace SignalFish.Client.Async
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using SignalFish.Client.Core;
@@ -58,21 +59,51 @@ namespace SignalFish.Client.Async
 
             internal uint Key { get; }
 
+            /// <summary>Gets a value indicating whether the held game-data batch flushes with (or at) this item.</summary>
+            internal bool Flush { get; }
+
+            /// <summary>
+            /// Gets a value indicating whether batching may hold this item:
+            /// a codec send that does not ask for a flush. Every other item
+            /// flushes the held batch before it goes.
+            /// </summary>
+            internal bool MayHold => FrameAtTransfer != default(GameDataClass) && !Flush;
+
+            /// <summary>Gets a value indicating whether this item is a <c>FlushGameData</c> request (no frame).</summary>
+            internal bool IsFlushRequest { get; }
+
             internal QueuedFrame(byte[] payload, bool binary)
             {
                 Payload = payload;
                 Binary = binary;
                 FrameAtTransfer = default;
                 Key = 0;
+                Flush = false;
+                IsFlushRequest = false;
             }
 
-            internal QueuedFrame(byte[] payload, GameDataClass classification, uint key)
+            internal QueuedFrame(byte[] payload, GameDataClass classification, uint key, bool flush)
             {
                 Payload = payload;
                 Binary = true;
                 FrameAtTransfer = classification;
                 Key = key;
+                Flush = flush;
+                IsFlushRequest = false;
             }
+
+            private QueuedFrame(bool flushRequest)
+            {
+                Payload = Array.Empty<byte>();
+                Binary = false;
+                FrameAtTransfer = default;
+                Key = 0;
+                Flush = flushRequest;
+                IsFlushRequest = flushRequest;
+            }
+
+            /// <summary>A <c>FlushGameData</c> request.</summary>
+            internal static QueuedFrame FlushRequest() => new QueuedFrame(flushRequest: true);
         }
 
         /// <summary>Gets the derived connection phase.</summary>
@@ -180,6 +211,8 @@ namespace SignalFish.Client.Async
         private readonly SignalFishClientOptions _options;
         private SignalFishStateMachine _machine = new SignalFishStateMachine();
         private readonly DeliveryGate _deliveryGate;
+        private readonly GameDataBatcher _batcher;
+        private readonly List<byte[]> _batchFrames = new List<byte[]>();
         private readonly IBoundedQueue<PollEvent> _events;
         private IBoundedQueue<QueuedFrame> _commands;
         private readonly FrameBufferWriter _sendBuffer = new FrameBufferWriter();
@@ -204,6 +237,7 @@ namespace SignalFish.Client.Async
         private int _reconnectAttempts;
         private ReconnectContext _autoSeat;
         private bool _autoSeatPending;
+        private bool _gameDataFlushWanted;
 
         /// <summary>Creates the client over an (unconnected) transport.</summary>
         public SignalFishClient(
@@ -218,6 +252,7 @@ namespace SignalFish.Client.Async
             _events = new BoundedQueue<PollEvent>(_options.EventCapacity);
             _commands = new BoundedQueue<QueuedFrame>(_options.CommandCapacity);
             _deliveryGate = new DeliveryGate(_options.ViolationPolicy);
+            _batcher = new GameDataBatcher(_options.GameDataBatching);
             _deliveryGate.SetClientFrameCap(transport);
         }
 
@@ -462,6 +497,9 @@ namespace SignalFish.Client.Async
         /// need a connection that negotiated <c>compact_game_data</c>
         /// (<see cref="AdmissionError.CompactGameDataNotNegotiated"/>
         /// otherwise), because only a compact frame has a class field.
+        /// With <see cref="SignalFishClientOptions.GameDataBatching"/> on, the
+        /// message may wait in the held game-data batch (see
+        /// <see cref="FlushGameData"/>).
         /// Fails fast with <see cref="AdmissionError.SendBufferFull"/> when
         /// the command queue is full.
         /// </summary>
@@ -477,40 +515,78 @@ namespace SignalFish.Client.Async
             uint key = 0
         )
         {
-            DeliveryGate.RequireBinaryClass(classification);
+            return SendBinaryGameDataCore(payload, classification, key, flush: false);
+        }
+
+        /// <summary>
+        /// Relays one reliable binary game-data payload, and flushes the
+        /// held game-data batch with it (see
+        /// <see cref="SendBinaryGameDataAndFlush(ReadOnlyMemory{byte}, GameDataClass, uint)"/>).
+        /// </summary>
+        public CommandSend SendBinaryGameDataAndFlush(ReadOnlyMemory<byte> payload)
+        {
+            return SendBinaryGameDataAndFlush(payload, GameDataClass.Reliable);
+        }
+
+        /// <summary>
+        /// Relays one classified binary game-data payload, and flushes the
+        /// held game-data batch with it, for a message that must not wait.
+        /// With <see cref="SignalFishClientOptions.GameDataBatching"/> off,
+        /// or on a connection without game-data codecs, this is
+        /// <see cref="SendBinaryGameData(ReadOnlyMemory{byte}, GameDataClass, uint)"/>.
+        /// Otherwise the message joins the held batch, and the batch leaves
+        /// when the driver reaches the message: the messages held before it
+        /// go in the same flush, so the send order stays the same.
+        /// </summary>
+        /// <param name="payload">The payload in the negotiated binary encoding.</param>
+        /// <param name="classification">The delivery class.</param>
+        /// <param name="key">The coalescing key (used by <see cref="GameDataClass.Latest"/> only).</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="classification"/> is not Reliable, Latest, or Volatile.
+        /// </exception>
+        public CommandSend SendBinaryGameDataAndFlush(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key = 0
+        )
+        {
+            return SendBinaryGameDataCore(payload, classification, key, flush: true);
+        }
+
+        /// <summary>
+        /// Queues a flush of the held game-data batch (see
+        /// <see cref="SignalFishClientOptions.GameDataBatching"/>): the
+        /// async client has no tick of its own, so call it at the end of
+        /// each tick in per-tick mode; with a window, it sends the held
+        /// messages without waiting for the window. The request is queued
+        /// behind the sends before it and flushes exactly those. Refused
+        /// first with <see cref="AdmissionError.NotConnected"/> when the
+        /// client has no live connection (never connected, ended, or
+        /// severed during a reconnect), also when no message is held: the
+        /// held messages are dropped with the connection. On a live
+        /// connection, nothing is queued when no send that batching may
+        /// hold was queued since the last flush or the last other command
+        /// (batching off included), and the call fails fast with
+        /// <see cref="AdmissionError.SendBufferFull"/> when the command
+        /// queue is full.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The client was disposed.</exception>
+        public CommandSend FlushGameData()
+        {
             lock (_gate)
             {
                 ThrowIfDisposed();
-                AdmissionError refusal = AdmissionRefusal(
-                    ClientCommand.SendBinaryGameData,
-                    delivery: classification
-                );
-                if (refusal == default(AdmissionError) && !_deliveryGate.IsBinaryGameDataNegotiated)
+                if (!_connectCalled || _terminal || _severed)
                 {
-                    refusal = AdmissionError.BinaryFormatNotNegotiated;
+                    return CommandSend.Refused(AdmissionError.NotConnected);
                 }
 
-                if (
-                    refusal == default(AdmissionError)
-                    && classification != GameDataClass.Reliable
-                    && !_deliveryGate.IsCompactGameDataNegotiated
-                )
+                if (!_gameDataFlushWanted)
                 {
-                    refusal = AdmissionError.CompactGameDataNotNegotiated;
+                    return CommandSend.Admitted;
                 }
 
-                if (refusal != default(AdmissionError))
-                {
-                    return CommandSend.Refused(refusal);
-                }
-
-                QueuedFrame queued = _deliveryGate.IsGameDataCodecsNegotiated
-                    ? new QueuedFrame(payload.ToArray(), classification, key)
-                    : new QueuedFrame(
-                        _deliveryGate.FrameBinaryGameData(payload, classification, key),
-                        binary: true
-                    );
-                if (!_commands.TryEnqueue(queued))
+                if (!TryQueue(QueuedFrame.FlushRequest()))
                 {
                     return CommandSend.Refused(AdmissionError.SendBufferFull);
                 }
@@ -586,11 +662,7 @@ namespace SignalFish.Client.Async
 
                 _sendBuffer.Reset();
                 EnvelopeWriter.WriteSignal(_sendBuffer, message);
-                if (
-                    !_commands.TryEnqueue(
-                        new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)
-                    )
-                )
+                if (!TryQueue(new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)))
                 {
                     return CommandSend.Refused(AdmissionError.SendBufferFull);
                 }
@@ -677,7 +749,7 @@ namespace SignalFish.Client.Async
                 _sendBuffer.Reset();
                 EnvelopeWriter.WriteGameData(_sendBuffer, message);
                 frame = _sendBuffer.WrittenSpan.ToArray();
-                queued = _commands.TryEnqueue(new QueuedFrame(frame, binary: false));
+                queued = TryQueue(new QueuedFrame(frame, binary: false));
             }
 
             if (queued)
@@ -754,10 +826,15 @@ namespace SignalFish.Client.Async
         /// leave goes out first and the teardown waits for its typed
         /// confirmation (or aborts at the budget, whichever comes first —
         /// a pending directed operation or a full command queue skips the
-        /// stage). The transport is disposed either way, which is an
-        /// abrupt socket close on the wire; only the leave sequencing is
-        /// graceful. A zero budget, a session already terminal, and a
-        /// client never connected all tear down immediately. The final
+        /// stage). The leave is queued behind the commands queued before
+        /// it, so the driver sends those and the held game-data batch
+        /// before the leave. The transport is disposed either way, which
+        /// is an abrupt socket close on the wire; only the leave sequencing
+        /// is graceful. A zero budget, a session already terminal, a
+        /// client not in a room, and a client never connected all tear
+        /// down immediately and send nothing more: the queued commands, a
+        /// queued <see cref="FlushGameData"/> included, and the held
+        /// game-data batch are dropped. The final
         /// <c>Disconnected</c> is delivered exactly once: a policy
         /// session's last connection death delivers its own marker
         /// (synthesized at end-of-stream only if that marker could not be
@@ -872,11 +949,7 @@ namespace SignalFish.Client.Async
                 return false;
             }
 
-            if (
-                !_commands.TryEnqueue(
-                    new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)
-                )
-            )
+            if (!TryQueue(new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)))
             {
                 return false;
             }
@@ -930,11 +1003,7 @@ namespace SignalFish.Client.Async
 
                 _sendBuffer.Reset();
                 write(_sendBuffer, state);
-                if (
-                    !_commands.TryEnqueue(
-                        new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)
-                    )
-                )
+                if (!TryQueue(new QueuedFrame(_sendBuffer.WrittenSpan.ToArray(), binary: false)))
                 {
                     return CommandSend.Refused(AdmissionError.SendBufferFull);
                 }
@@ -1264,11 +1333,16 @@ namespace SignalFish.Client.Async
                         waitTicks = Math.Min(waitTicks, Math.Max(untilClose, 0));
                     }
 
-                    // A stream recovery repeats its resync request on time.
+                    /*
+                        A stream recovery repeats its resync request on
+                        time, and a window's batch leaves at its deadline.
+                    */
                     long? codecDeadline;
+                    long? batchDeadline;
                     lock (_gate)
                     {
                         codecDeadline = _deliveryGate.NextCodecDeadline();
+                        batchDeadline = _batcher.Deadline(_deliveryGate);
                     }
 
                     if (codecDeadline.HasValue)
@@ -1276,6 +1350,14 @@ namespace SignalFish.Client.Async
                         waitTicks = Math.Min(
                             waitTicks,
                             Math.Max(codecDeadline.GetValueOrDefault() - now, 0)
+                        );
+                    }
+
+                    if (batchDeadline.HasValue)
+                    {
+                        waitTicks = Math.Min(
+                            waitTicks,
+                            Math.Max(batchDeadline.GetValueOrDefault() - now, 0)
                         );
                     }
 
@@ -1451,6 +1533,8 @@ namespace SignalFish.Client.Async
                     _disconnectedDelivered = false;
                     _severClose = default;
                     _commands = new BoundedQueue<QueuedFrame>(_options.CommandCapacity);
+                    _batcher.Clear();
+                    _gameDataFlushWanted = false;
 
                     /*
                         The fresh connection re-runs the handshake
@@ -1462,9 +1546,7 @@ namespace SignalFish.Client.Async
                     AuthenticateMessage handshake = BuildHandshakeMessage();
                     NoteHandshakeRequest(handshake);
                     EnvelopeWriter.WriteAuthenticate(_pingBuffer, handshake);
-                    _ = _commands.TryEnqueue(
-                        new QueuedFrame(_pingBuffer.WrittenSpan.ToArray(), binary: false)
-                    );
+                    _ = TryQueue(new QueuedFrame(_pingBuffer.WrittenSpan.ToArray(), binary: false));
                 }
             }
 
@@ -1497,41 +1579,169 @@ namespace SignalFish.Client.Async
                 + close.Code.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        private CommandSend SendBinaryGameDataCore(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key,
+            bool flush
+        )
+        {
+            DeliveryGate.RequireBinaryClass(classification);
+            lock (_gate)
+            {
+                ThrowIfDisposed();
+                AdmissionError refusal = AdmissionRefusal(
+                    ClientCommand.SendBinaryGameData,
+                    delivery: classification
+                );
+                if (refusal == default(AdmissionError) && !_deliveryGate.IsBinaryGameDataNegotiated)
+                {
+                    refusal = AdmissionError.BinaryFormatNotNegotiated;
+                }
+
+                if (
+                    refusal == default(AdmissionError)
+                    && classification != GameDataClass.Reliable
+                    && !_deliveryGate.IsCompactGameDataNegotiated
+                )
+                {
+                    refusal = AdmissionError.CompactGameDataNotNegotiated;
+                }
+
+                if (refusal != default(AdmissionError))
+                {
+                    return CommandSend.Refused(refusal);
+                }
+
+                QueuedFrame queued = _deliveryGate.IsGameDataCodecsNegotiated
+                    ? new QueuedFrame(payload.ToArray(), classification, key, flush)
+                    : new QueuedFrame(
+                        _deliveryGate.FrameBinaryGameData(payload, classification, key),
+                        binary: true
+                    );
+                if (!TryQueue(queued))
+                {
+                    return CommandSend.Refused(AdmissionError.SendBufferFull);
+                }
+            }
+
+            SignalWake();
+            return CommandSend.Admitted;
+        }
+
+        /// <summary>
+        /// Queues one command (caller holds the gate lock) and records how
+        /// it changes whether <see cref="FlushGameData"/> has work: a send
+        /// that batching may hold makes a flush wanted; every other item
+        /// flushes the held batch before it goes, so after it a flush has
+        /// no work. (The Rust SDK's <c>batch_note</c>.)
+        /// </summary>
+        private bool TryQueue(QueuedFrame frame)
+        {
+            if (!_commands.TryEnqueue(frame))
+            {
+                return false;
+            }
+
+            _gameDataFlushWanted =
+                frame.MayHold && _batcher.Batching.Mode != GameDataBatchingMode.Off;
+            return true;
+        }
+
         private async Task DrainCommandsAsync()
         {
             int budget = _options.CommandsPerWake;
             while (budget-- > 0 && _commands.TryDequeue(out QueuedFrame frame))
             {
-                byte[] wire = frame.Payload;
-                if (frame.FrameAtTransfer != default(GameDataClass))
+                /*
+                    Codec game data is framed now, when the transport takes
+                    it: the loop sends one frame at a time, so the stream
+                    encoder advances in wire order and the codec choice
+                    matches the room the receive side last applied. A send
+                    that batching holds yields no frame yet; any other item
+                    flushes the held batch first, so the order on the wire
+                    is the order of the calls.
+                */
+                lock (_gate)
                 {
-                    /*
-                        Framed now, when the transport takes it: the loop
-                        sends one frame at a time, so the stream encoder
-                        advances in wire order and the codec choice matches
-                        the room the receive side last applied.
-                    */
-                    lock (_gate)
+                    if (_terminal || _severed)
                     {
-                        if (_terminal || _severed)
-                        {
-                            return;
-                        }
+                        return;
+                    }
 
-                        wire = _deliveryGate.FrameBinaryGameData(
+                    if (frame.FrameAtTransfer != default(GameDataClass))
+                    {
+                        _batcher.Push(
+                            _deliveryGate,
                             frame.Payload,
                             frame.FrameAtTransfer,
-                            frame.Key
+                            frame.Key,
+                            frame.Flush,
+                            _clock.ElapsedMilliseconds,
+                            _batchFrames
                         );
+                    }
+                    else
+                    {
+                        _batcher.Flush(_deliveryGate, _batchFrames);
                     }
                 }
 
-                await SendFrameAsync(wire, frame.Binary).ConfigureAwait(false);
+                if (!await SendBatchFramesAsync().ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                if (frame.FrameAtTransfer != default(GameDataClass) || frame.IsFlushRequest)
+                {
+                    continue;
+                }
+
+                await SendFrameAsync(frame.Payload, frame.Binary).ConfigureAwait(false);
                 if (_terminal || _severed)
                 {
                     return;
                 }
             }
+
+            // A window's batch leaves at its deadline.
+            lock (_gate)
+            {
+                if (_terminal || _severed)
+                {
+                    return;
+                }
+
+                _batcher.FlushIfDue(
+                    _deliveryGate,
+                    _clock.ElapsedMilliseconds,
+                    endOfTick: false,
+                    _batchFrames
+                );
+            }
+
+            _ = await SendBatchFramesAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sends the framed game data of a send or a flush, in order.
+        /// False when the session died on the way (the rest is dropped
+        /// with the connection).
+        /// </summary>
+        private async Task<bool> SendBatchFramesAsync()
+        {
+            for (int i = 0; i < _batchFrames.Count; i++)
+            {
+                await SendFrameAsync(_batchFrames[i], binary: true).ConfigureAwait(false);
+                if (_terminal || _severed)
+                {
+                    _batchFrames.Clear();
+                    return false;
+                }
+            }
+
+            _batchFrames.Clear();
+            return true;
         }
 
         /// <summary>

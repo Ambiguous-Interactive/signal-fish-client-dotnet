@@ -71,6 +71,22 @@ changes (CI, tests, tooling, docs) are not listed.
   `GameDataCodecs` and `GameDataFormat`; `SpectatorInfo` gains
   `SenderIndex`, `GameDataCodecs`, and `GameDataFormat`. See the
   Delivery guide. (#174)
+- Game-data batching (server issue #2050): several binary game-data
+  messages can share one compact frame, one codec body, and one
+  WebSocket frame on a connection that negotiated game-data codecs.
+  It is off by default; turn it on with
+  `SignalFishClientOptions.WithGameDataBatching` or
+  `PollingClientOptions.WithGameDataBatching` and the new
+  `GameDataBatching` (`Off`, `PerTick`, or
+  `Window(maxDelay, maxBytes, maxMessages)`; `GameDataBatchingMode`).
+  Both clients gain `SendBinaryGameDataAndFlush` and `FlushGameData`.
+  The polling client sends a per-tick batch at the start of the next
+  `Poll`; the async client sends it at `FlushGameData` and times a
+  window itself. A batch holds one delivery class and, for `Latest`,
+  one key; any other command flushes it first, so the wire keeps the
+  call order. A batch stays within the codec body limit, the receivers'
+  decode cap, and 4,096 messages. The rules match the Rust SDK. See the
+  Delivery guide. (#174)
 - `SignalFishPollingClient` implements `IAsyncDisposable`, so
   `await using` works, and its `DisposeAsync` completes when the
   transport's disposal completes. A codec batch with more messages than

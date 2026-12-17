@@ -40,6 +40,15 @@ on or off (`GameDataCodecs`, default `true`): when on, a v3 handshake that
 asks for compact game data also asks for codecs (see
 [Delivery](delivery.md#game-data-codecs)).
 
+`WithGameDataBatching(GameDataBatching batching)` returns a copy that
+batches binary game data (`GameDataBatching`, default
+`GameDataBatching.Off`). With `GameDataBatching.PerTick`, every `Poll()`
+first sends the messages held since the previous poll: in one frame (a
+batch for two or more), or as single frames when the room selects no
+codec or a `zstd` batch is not smaller. `FlushGameData()` and
+`SendBinaryGameDataAndFlush(...)` send them at once. See
+[Delivery](delivery.md#game-data-batching).
+
 ## State accessors
 
 The polling client exposes the same state surface as the async client,
