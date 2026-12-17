@@ -123,6 +123,15 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- With the default options, a client no longer refuses relayed game
+  data of 65,534 bytes or more as a `ProtocolViolation` (the payload
+  became a gap). After `ProtocolInfo` gives `max_outbound_message_size`
+  (8 MiB by default), the inbound frame cap is the larger of
+  `MaxFrameBytes` and that value, so the client accepts every frame
+  that the server can send. A `MaxFrameBytes` below the server's value
+  no longer refuses those frames. Before `ProtocolInfo`, and when it
+  gives no value (negotiated v2), `MaxFrameBytes` is the cap as before.
+  (#178)
 - On the async client, a `SendAuthenticate` refused with
   `SendBufferFull` no longer replaces the game-data format (and
   capabilities) that the already queued handshake requested, so the

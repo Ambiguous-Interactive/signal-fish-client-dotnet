@@ -77,7 +77,13 @@ namespace SignalFish.Client.Polling
         /// </summary>
         private const string UnsupportedGameDataFormatToken = "UNSUPPORTED_GAME_DATA_FORMAT";
 
-        /// <summary>Translates one inbound transport frame.</summary>
+        /// <summary>
+        /// Translates one inbound transport frame. A frame larger than
+        /// the connection's inbound cap is a protocol violation: the
+        /// cap is <paramref name="maxFrameBytes"/>, raised to the
+        /// server's <c>max_outbound_message_size</c> after
+        /// <c>ProtocolInfo</c> (see <see cref="DeliveryGate.InboundFrameCap"/>).
+        /// </summary>
         internal static void Translate(
             in TransportFrame frame,
             int maxFrameBytes,
@@ -94,7 +100,7 @@ namespace SignalFish.Client.Polling
                 return;
             }
 
-            if (frame.Payload.Length > maxFrameBytes)
+            if (frame.Payload.Length > gate.InboundFrameCap(maxFrameBytes))
             {
                 /*
                     The v2 floor is JSON text under a per-frame byte bound;
