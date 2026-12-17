@@ -112,7 +112,15 @@ namespace SignalFish.Client.V3
 
         private readonly Dictionary<uint, Entry> _entries = new Dictionary<uint, Entry>();
         private readonly List<uint> _scratch = new List<uint>();
+        private readonly HashSet<Guid> _snapshotPlayers = new HashSet<Guid>();
         private int _retiringCount;
+
+        /*
+            True when the last snapshot listed one player at more than one
+            index (one the engine refused that still applied under
+            Observe): its live entries can then hold an older incarnation.
+        */
+        private bool _sharedPlayers;
 
         /// <summary>
         /// Checks a compact room snapshot before it is applied: every
@@ -162,6 +170,7 @@ namespace SignalFish.Client.V3
         {
             _entries.Clear();
             _retiringCount = 0;
+            _sharedPlayers = false;
         }
 
         /// <summary>Replaces the table with a validated snapshot.</summary>
@@ -179,8 +188,14 @@ namespace SignalFish.Client.V3
                         player.Epoch,
                         SenderIndexStatus.Live
                     );
+                    if (!_snapshotPlayers.Add(player.Id))
+                    {
+                        _sharedPlayers = true;
+                    }
                 }
             }
+
+            _snapshotPlayers.Clear();
         }
 
         /// <summary>Checks a compact <c>PlayerJoined</c> before it is applied. Null means valid.</summary>
@@ -310,8 +325,9 @@ namespace SignalFish.Client.V3
 
         /// <summary>
         /// Resolves the sender of one compact frame. A known index retires
-        /// every older incarnation of the same player: a frame from the
-        /// new incarnation proves the old one is done. False means the
+        /// every older-epoch entry of the same player, whatever its status,
+        /// as the Rust SDK does: in data-lane order a frame from the new
+        /// incarnation proves the old one is done. False means the
         /// index is unknown or retired (<paramref name="diagnostic"/> is
         /// the violation).
         /// </summary>
@@ -342,7 +358,8 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
-            if (entry.Epoch.HasValue && _retiringCount > 0)
+            // Only a retiring entry or a snapshot that shared a player can hold an older incarnation.
+            if (entry.Epoch.HasValue && (_retiringCount > 0 || _sharedPlayers))
             {
                 RetireOlder(index, entry.PlayerId, entry.Epoch.GetValueOrDefault());
             }

@@ -637,6 +637,48 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void FrameFromANewerIncarnationRetiresEveryOlderIndex()
+        {
+            /*
+                The engine refuses a snapshot that lists one player at two
+                epochs, but under Observe it still applies, so both indexes
+                are live. As in Rust's resolve(), the first frame from the
+                newer incarnation retires the older index whatever its
+                status.
+            */
+            DeliveryGate gate = CompactGate(DeliveryViolationPolicy.Observe);
+            GateVerdict observed = gate.RebaselineSnapshot(
+                new List<PlayerInfo> { Player(PlayerB, 1, 0, 10), Player(PlayerB, 2, 0, 11) },
+                "SpectatorJoined"
+            );
+            Assert.That(observed.Suppress, Is.False);
+            Assert.That(gate.SenderIndexes.StatusOf(10), Is.EqualTo(SenderIndexStatus.Live));
+            Assert.That(gate.SenderIndexes.StatusOf(11), Is.EqualTo(SenderIndexStatus.Live));
+
+            FrameTranslation newer = Feed(
+                gate,
+                Server(GameDataFormatToken.Json, GameDataClass.Reliable, 0, 11, 1, JsonPayload)
+            );
+            Assert.That(
+                newer.Violation.Diagnostic ?? string.Empty,
+                Does.Not.Contain("sender_index")
+            );
+            Assert.That(
+                gate.SenderIndexes.StatusOf(10),
+                Is.EqualTo(default(SenderIndexStatus)),
+                "the older incarnation's index retired"
+            );
+            Assert.That(gate.SenderIndexes.StatusOf(11), Is.EqualTo(SenderIndexStatus.Live));
+
+            FrameTranslation older = Feed(
+                gate,
+                Server(GameDataFormatToken.Json, GameDataClass.Reliable, 0, 10, 1, JsonPayload)
+            );
+            Assert.That(older.Violation.Diagnostic, Does.Contain("unknown sender_index 10"));
+            Assert.That(older.HasEvent, Is.False);
+        }
+
+        [Test]
         public void JoinAddsAnIndexAndRefusesReuse()
         {
             DeliveryGate gate = CompactGate(DeliveryViolationPolicy.Observe);
