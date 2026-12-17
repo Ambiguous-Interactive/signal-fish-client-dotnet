@@ -167,6 +167,17 @@ namespace SignalFish.Client.Async
         /// </summary>
         public bool GameDataCodecs { get; private set; } = true;
 
+        /// <summary>
+        /// Gets how the client batches its binary game data (default
+        /// <see cref="GameDataBatching.Off"/>): several messages in one
+        /// compact frame, on a connection that negotiated game-data codecs.
+        /// A per-tick batch leaves at <c>FlushGameData</c> (the async
+        /// client has no tick of its own), and the client times a window
+        /// itself. Set it with
+        /// <see cref="WithGameDataBatching"/>.
+        /// </summary>
+        public GameDataBatching GameDataBatching { get; private set; }
+
         /// <summary>Initializes the options; every parameter has the documented default.</summary>
         public SignalFishClientOptions(
             int eventCapacity = DefaultEventCapacity,
@@ -305,6 +316,17 @@ namespace SignalFish.Client.Async
         {
             SignalFishClientOptions copy = (SignalFishClientOptions)MemberwiseClone();
             copy.GameDataCodecs = enabled;
+            return copy;
+        }
+
+        /// <summary>
+        /// Returns a copy of these options with the given game-data
+        /// batching (see <see cref="GameDataBatching"/>).
+        /// </summary>
+        public SignalFishClientOptions WithGameDataBatching(GameDataBatching batching)
+        {
+            SignalFishClientOptions copy = (SignalFishClientOptions)MemberwiseClone();
+            copy.GameDataBatching = batching;
             return copy;
         }
 

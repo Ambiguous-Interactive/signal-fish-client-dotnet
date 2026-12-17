@@ -581,6 +581,72 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// The batch limits of <paramref name="batching"/> on this
+        /// connection; false when batching does not apply: it is off, or
+        /// the connection negotiated no codecs (a frame without a codec
+        /// cannot carry a batch).
+        /// </summary>
+        internal bool TryGetBatchLimits(GameDataBatching batching, out BatchLimits limits)
+        {
+            if (!_compactGameData || !_codecs.IsNegotiated)
+            {
+                limits = default;
+                return false;
+            }
+
+            return BatchLimits.TryOf(
+                batching,
+                GameDataCodecs.CodecBodyCap(
+                    _serverPayloadCap ?? GameDataCodecs.DefaultServerPayloadCap,
+                    _clientFrameCap
+                ),
+                _codecDecodeCap,
+                out limits
+            );
+        }
+
+        /// <summary>Whether the room selects a codec for a send of <paramref name="classification"/>.</summary>
+        internal bool SelectsCodec(GameDataClass classification)
+        {
+            return _compactGameData && _codecs.Select(_negotiatedFormat, classification).HasValue;
+        }
+
+        /// <summary>
+        /// Frames the messages of one flushed batch (one class and key)
+        /// into <paramref name="output"/>: one batch frame, or single
+        /// frames in order.
+        /// </summary>
+        /// <remarks>
+        /// Two or more messages go as one batch frame when the room
+        /// selects a codec for it. A <c>zstd_stream</c> batch is always
+        /// kept. A <c>zstd</c> batch is kept only when its WebSocket frame
+        /// is smaller than the plain single frames that it replaces. This
+        /// is the Rust SDK's <c>frame_batch</c>.
+        /// </remarks>
+        internal void FrameGameDataBatch(
+            IReadOnlyList<byte[]> messages,
+            GameDataClass classification,
+            uint key,
+            List<byte[]> output
+        )
+        {
+            if (
+                messages.Count > 1
+                && _compactGameData
+                && TryFrameBatch(messages, classification, key, out byte[] wire)
+            )
+            {
+                output.Add(wire);
+                return;
+            }
+
+            for (int i = 0; i < messages.Count; i++)
+            {
+                output.Add(FrameBinaryGameData(messages[i], classification, key));
+            }
+        }
+
+        /// <summary>
         /// Makes the next <c>zstd_stream</c> frame a reset after a framed
         /// stream frame that will never reach the wire.
         /// </summary>
@@ -1168,6 +1234,21 @@ namespace SignalFish.Client.V3
         /// The <c>game_data_limits</c> cap of <paramref name="format"/>,
         /// or null when the server names none.
         /// </summary>
+        /// <summary>
+        /// Bytes on the wire of a client WebSocket frame with
+        /// <paramref name="payloadLength"/> bytes: a two-byte header, the
+        /// four-byte mask, and an extended length above 125 bytes. Used to
+        /// weigh a <c>zstd</c> batch against its single frames.
+        /// </summary>
+        private static long ClientWebSocketFrameLength(int payloadLength)
+        {
+            int header =
+                payloadLength > 65_535 ? 14
+                : payloadLength > 125 ? 8
+                : 6;
+            return (long)payloadLength + header;
+        }
+
         private static int? PayloadCapOf(
             IReadOnlyList<GameDataLimit>? limits,
             GameDataFormatToken format
@@ -1188,6 +1269,54 @@ namespace SignalFish.Client.V3
             }
 
             return null;
+        }
+
+        private bool TryFrameBatch(
+            IReadOnlyList<byte[]> messages,
+            GameDataClass classification,
+            uint key,
+            out byte[] wire
+        )
+        {
+            wire = Array.Empty<byte>();
+            if (
+                !_codecs.TryEncodeBatch(
+                    _negotiatedFormat,
+                    messages,
+                    classification,
+                    Math.Min(_codecDecodeCap, CodecBodyLimit),
+                    out CompactCodecSection section,
+                    out byte[] body
+                )
+            )
+            {
+                return false;
+            }
+
+            CompactGameDataFrame frame = CompactGameDataFrame
+                .ClientBroadcast(_negotiatedFormat, classification, key, body)
+                .WithCodec(section, body);
+            if (section.Codec == GameDataCodec.Zstd)
+            {
+                long singles = 0;
+                for (int i = 0; i < messages.Count; i++)
+                {
+                    singles += ClientWebSocketFrameLength(
+                        CompactGameDataFrame
+                            .ClientBroadcast(_negotiatedFormat, classification, key, messages[i])
+                            .ClientLength
+                    );
+                }
+
+                if (ClientWebSocketFrameLength(frame.ClientLength) >= singles)
+                {
+                    return false;
+                }
+            }
+
+            wire = new byte[frame.ClientLength];
+            frame.WriteClient(wire);
+            return true;
         }
 
         private bool ResolveFormatNegotiation(

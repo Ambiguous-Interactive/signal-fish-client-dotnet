@@ -71,6 +71,12 @@ that asks for compact game data, your `SendAuthenticate` and every
 automatic reconnect, also asks for codecs (see
 [Delivery](delivery.md#game-data-codecs)).
 
+`WithGameDataBatching(GameDataBatching batching)` returns a copy that
+batches binary game data (`GameDataBatching`, default
+`GameDataBatching.Off`). The async client has no tick of its own: with
+`GameDataBatching.PerTick`, call `FlushGameData()` at the end of each
+tick. See [Delivery](delivery.md#game-data-batching).
+
 ## State accessors
 
 | Member | Type | Meaning |
@@ -139,6 +145,8 @@ never wedges a fence.
 | `SendGameData(in GameDataMessage)` | Verbatim JSON payload + optional v3 class | relayed to peers (`GameData` events) |
 | `SendBinaryGameData(ReadOnlyMemory<byte> payload)` | One binary payload, verbatim | relayed as reliable game data |
 | `SendBinaryGameData(ReadOnlyMemory<byte> payload, GameDataClass classification, uint key = 0)` | One binary payload with a v3 class (`key` applies to `Latest`) | relayed as classified game data; `Latest` and `Volatile` need compact game data |
+| `SendBinaryGameDataAndFlush(...)` | As `SendBinaryGameData`, and flushes the held game-data batch with it | as `SendBinaryGameData` |
+| `FlushGameData()` | Queues a flush of the held game-data batch; queues nothing when no send was held since the last flush | the held messages leave as one batch frame |
 | `SendSignal(in SignalMessage)` | Opaque WebRTC signal for one plan peer | `Signal` on the recipient |
 | `SendTransportStatus(in TransportStatusMessage)` | Local data-path state | `PeerTransportStatus` fan-out |
 | `SendProvideConnectionInfo(in ProvideConnectionInfoMessage)` | Self-declared engine connection info | repeated to peers (the raw material a `host` + `direct` plan is projected from) |

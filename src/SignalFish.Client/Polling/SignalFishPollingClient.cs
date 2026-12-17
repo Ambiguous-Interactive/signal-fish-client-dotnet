@@ -1,6 +1,7 @@
 namespace SignalFish.Client.Polling
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using SignalFish.Client.Core;
@@ -72,6 +73,8 @@ namespace SignalFish.Client.Polling
         private readonly EventRingBuffer _events;
         private readonly FrameBufferWriter _sendBuffer;
         private readonly DeliveryGate _deliveryGate;
+        private readonly GameDataBatcher _batcher;
+        private readonly List<byte[]> _batchFrames = new List<byte[]>();
         private Task<TransportFrame>? _pendingReceive;
         private Task _transportCleanup = Task.CompletedTask;
         private bool _connectCalled;
@@ -94,6 +97,7 @@ namespace SignalFish.Client.Polling
             _events = new EventRingBuffer(_options.EventCapacity, _options.EventCapacity - 2);
             _sendBuffer = new FrameBufferWriter();
             _deliveryGate = new DeliveryGate(_options.ViolationPolicy);
+            _batcher = new GameDataBatcher(_options.GameDataBatching);
             _deliveryGate.SetClientFrameCap(transport);
         }
 
@@ -152,6 +156,18 @@ namespace SignalFish.Client.Polling
                 Teardown(new TransportClose(FramePipeline.LivenessCloseCode));
                 return 0;
             }
+
+            /*
+                The end of the application's tick: the batch held since the
+                last poll leaves before this poll applies new room state.
+            */
+            _batcher.FlushIfDue(
+                _deliveryGate,
+                _clock.ElapsedMilliseconds,
+                endOfTick: true,
+                _batchFrames
+            );
+            DispatchBatchFrames();
 
             /*
                 Two ring slots are always reserved for the terminal
@@ -400,6 +416,9 @@ namespace SignalFish.Client.Polling
         /// need a connection that negotiated <c>compact_game_data</c>
         /// (<see cref="AdmissionError.CompactGameDataNotNegotiated"/>
         /// otherwise), because only a compact frame has a class field.
+        /// With <see cref="PollingClientOptions.GameDataBatching"/> on, the
+        /// message may wait in the held game-data batch (see
+        /// <see cref="FlushGameData"/>).
         /// </summary>
         /// <param name="payload">The payload in the negotiated binary encoding.</param>
         /// <param name="classification">The delivery class.</param>
@@ -413,32 +432,60 @@ namespace SignalFish.Client.Polling
             uint key = 0
         )
         {
-            DeliveryGate.RequireBinaryClass(classification);
-            if (
-                !AdmitForSend(
-                    ClientCommand.SendBinaryGameData,
-                    classification,
-                    out AdmissionError refusal
-                )
-            )
+            return SendBinaryGameDataCore(payload, classification, key, flush: false);
+        }
+
+        /// <summary>
+        /// Relays one reliable binary game-data payload, and flushes the
+        /// held game-data batch with it (see
+        /// <see cref="SendBinaryGameDataAndFlush(ReadOnlyMemory{byte}, GameDataClass, uint)"/>).
+        /// </summary>
+        public CommandSend SendBinaryGameDataAndFlush(ReadOnlyMemory<byte> payload)
+        {
+            return SendBinaryGameDataAndFlush(payload, GameDataClass.Reliable);
+        }
+
+        /// <summary>
+        /// Relays one classified binary game-data payload, and flushes the
+        /// held game-data batch with it, for a message that must not wait.
+        /// With <see cref="PollingClientOptions.GameDataBatching"/> off, or
+        /// on a connection without game-data codecs, this is
+        /// <see cref="SendBinaryGameData(ReadOnlyMemory{byte}, GameDataClass, uint)"/>.
+        /// Otherwise the message joins the held batch, and the batch leaves
+        /// now: the messages held before it go in the same flush, so the
+        /// send order stays the same.
+        /// </summary>
+        /// <param name="payload">The payload in the negotiated binary encoding.</param>
+        /// <param name="classification">The delivery class.</param>
+        /// <param name="key">The coalescing key (used by <see cref="GameDataClass.Latest"/> only).</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="classification"/> is not Reliable, Latest, or Volatile.
+        /// </exception>
+        public CommandSend SendBinaryGameDataAndFlush(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key = 0
+        )
+        {
+            return SendBinaryGameDataCore(payload, classification, key, flush: true);
+        }
+
+        /// <summary>
+        /// Sends the held game-data batch now (see
+        /// <see cref="PollingClientOptions.GameDataBatching"/>). Every
+        /// <see cref="Poll"/> already flushes a per-tick batch; with a
+        /// window, this sends the held messages without waiting for the
+        /// window. Nothing is sent when no message is held. Always
+        /// admitted.
+        /// </summary>
+        public CommandSend FlushGameData()
+        {
+            if (!_terminal)
             {
-                return CommandSend.Refused(refusal);
+                _batcher.Flush(_deliveryGate, _batchFrames);
+                DispatchBatchFrames();
             }
 
-            if (!_deliveryGate.IsBinaryGameDataNegotiated)
-            {
-                return CommandSend.Refused(AdmissionError.BinaryFormatNotNegotiated);
-            }
-
-            if (
-                classification != GameDataClass.Reliable
-                && !_deliveryGate.IsCompactGameDataNegotiated
-            )
-            {
-                return CommandSend.Refused(AdmissionError.CompactGameDataNotNegotiated);
-            }
-
-            DispatchBinaryFrame(_deliveryGate.FrameBinaryGameData(payload, classification, key));
             return CommandSend.Admitted;
         }
 
@@ -601,6 +648,51 @@ namespace SignalFish.Client.Polling
             return CommandSend.Admitted;
         }
 
+        private CommandSend SendBinaryGameDataCore(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key,
+            bool flush
+        )
+        {
+            DeliveryGate.RequireBinaryClass(classification);
+            if (
+                !AdmitForSend(
+                    ClientCommand.SendBinaryGameData,
+                    classification,
+                    out AdmissionError refusal
+                )
+            )
+            {
+                return CommandSend.Refused(refusal);
+            }
+
+            if (!_deliveryGate.IsBinaryGameDataNegotiated)
+            {
+                return CommandSend.Refused(AdmissionError.BinaryFormatNotNegotiated);
+            }
+
+            if (
+                classification != GameDataClass.Reliable
+                && !_deliveryGate.IsCompactGameDataNegotiated
+            )
+            {
+                return CommandSend.Refused(AdmissionError.CompactGameDataNotNegotiated);
+            }
+
+            _batcher.Push(
+                _deliveryGate,
+                payload,
+                classification,
+                key,
+                flush,
+                _clock.ElapsedMilliseconds,
+                _batchFrames
+            );
+            DispatchBatchFrames();
+            return CommandSend.Admitted;
+        }
+
         /// <summary>
         /// Hands the encoded frame to the transport fire-and-forget: the
         /// copy outlives the next encode on this buffer, and a dead wire
@@ -608,7 +700,24 @@ namespace SignalFish.Client.Polling
         /// </summary>
         private void DispatchEncodedFrame()
         {
+            /*
+                Any other command flushes the held game-data batch first,
+                so the order on the wire is the order of the calls.
+            */
+            _batcher.Flush(_deliveryGate, _batchFrames);
+            DispatchBatchFrames();
             _ = SendFrameAsync(_sendBuffer.WrittenSpan.ToArray(), binary: false);
+        }
+
+        /// <summary>Hands the framed game data of a send or a flush to the transport, in order.</summary>
+        private void DispatchBatchFrames()
+        {
+            for (int i = 0; i < _batchFrames.Count; i++)
+            {
+                DispatchBinaryFrame(_batchFrames[i]);
+            }
+
+            _batchFrames.Clear();
         }
 
         /// <summary>
@@ -849,6 +958,7 @@ namespace SignalFish.Client.Polling
             }
 
             _terminal = true;
+            _batcher.Clear();
             _deliveryGate.ObserveTerminal();
             _machine.Apply(SessionEvent.From(SessionEventKind.Disconnected));
             if (_events.OverflowCount > 0)

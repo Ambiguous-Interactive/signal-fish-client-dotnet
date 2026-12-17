@@ -633,7 +633,7 @@ namespace SignalFish.Client.V3
             if (reliable && stream)
             {
                 return payload.Length >= MinStreamPayload
-                    && TryEncodeStream(payload, out section, out body);
+                    && TryEncodeStream(payload, batch: false, out section, out body);
             }
 
             if (
@@ -646,6 +646,117 @@ namespace SignalFish.Client.V3
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The codec that the room selects for a send of
+        /// <paramref name="classification"/>: <c>zstd_stream</c> for a
+        /// reliable send when every other member decodes it, else
+        /// <c>zstd</c> when every other member decodes that; null for none.
+        /// </summary>
+        internal GameDataCodec? Select(GameDataFormatToken format, GameDataClass classification)
+        {
+            if (!IsNegotiated)
+            {
+                return null;
+            }
+
+            if (
+                classification == GameDataClass.Reliable
+                && _accepted.Contains(GameDataCodec.ZstdStream)
+                && AllDecode(GameDataCodec.ZstdStream, format)
+            )
+            {
+                return GameDataCodec.ZstdStream;
+            }
+
+            return _accepted.Contains(GameDataCodec.Zstd) && AllDecode(GameDataCodec.Zstd, format)
+                ? GameDataCodec.Zstd
+                : null;
+        }
+
+        /// <summary>
+        /// Chooses and applies a codec for one outbound batch of two or
+        /// more messages: the batch body of <paramref name="messages"/>
+        /// (each message's varint length, then the message), compressed
+        /// as one body, with the batch bit set. False sends the messages
+        /// as single frames: the room selects no codec, or the batch
+        /// breaks a limit (more than <see cref="GameDataBatch.MaxMessages"/>
+        /// messages, or a body above <paramref name="maxBody"/>).
+        /// </summary>
+        /// <remarks>
+        /// <paramref name="maxBody"/> is the receivers' decoded-size cap or
+        /// the codec body limit, whichever is smaller; the batcher keeps
+        /// its batches within both, so this is a last guard. A <c>zstd</c>
+        /// body comes back whatever its size, so the caller can weigh it
+        /// against the single frames. Once this returns a
+        /// <c>zstd_stream</c> body, the caller must send it: the stream
+        /// encoder has already advanced. This is the Rust SDK's
+        /// <c>encode_batch</c>.
+        /// </remarks>
+        internal bool TryEncodeBatch(
+            GameDataFormatToken format,
+            IReadOnlyList<byte[]> messages,
+            GameDataClass classification,
+            int maxBody,
+            out CompactCodecSection section,
+            out byte[] body
+        )
+        {
+            section = default;
+            body = Array.Empty<byte>();
+            if (messages.Count > GameDataBatch.MaxMessages)
+            {
+                return false;
+            }
+
+            long length = 0;
+            for (int i = 0; i < messages.Count; i++)
+            {
+                length += BatchLimits.FramedLength(messages[i].Length);
+            }
+
+            if (length > maxBody)
+            {
+                return false;
+            }
+
+            GameDataCodec? codec = Select(format, classification);
+            if (classification == GameDataClass.Reliable && codec != GameDataCodec.ZstdStream)
+            {
+                // As for a single send: the stream pauses, and its next frame resets.
+                _streamNeedsReset = true;
+            }
+
+            if (!codec.HasValue)
+            {
+                return false;
+            }
+
+            byte[] batchBody = new byte[length];
+            int position = 0;
+            for (int i = 0; i < messages.Count; i++)
+            {
+                byte[] message = messages[i];
+                position += CodecVarint.Write(batchBody.AsSpan(position), (uint)message.Length);
+                message.CopyTo(batchBody, position);
+                position += message.Length;
+            }
+
+            if (codec == GameDataCodec.ZstdStream)
+            {
+                return TryEncodeStream(batchBody, batch: true, out section, out body);
+            }
+
+            _zstdEncoder ??= new ZstdBodyEncoder();
+            if (!_zstdEncoder.TryEncode(batchBody, out body, out _))
+            {
+                body = Array.Empty<byte>();
+                return false;
+            }
+
+            section = CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true);
+            return true;
         }
 
         /// <summary>
@@ -963,6 +1074,7 @@ namespace SignalFish.Client.V3
 
         private bool TryEncodeStream(
             ReadOnlySpan<byte> payload,
+            bool batch,
             out CompactCodecSection section,
             out byte[] body
         )
@@ -982,7 +1094,7 @@ namespace SignalFish.Client.V3
                 _streamNeedsReset = false;
                 _framedResyncBasis = _resyncBasis;
                 _resyncBasis = null;
-                section = CompactCodecSection.Reset(GameDataCodec.ZstdStream, basis);
+                section = CompactCodecSection.Reset(GameDataCodec.ZstdStream, basis, batch);
             }
             else
             {
@@ -992,7 +1104,7 @@ namespace SignalFish.Client.V3
                     pending requests is out.
                 */
                 _framedResyncBasis = null;
-                section = CompactCodecSection.Plain(GameDataCodec.ZstdStream);
+                section = CompactCodecSection.Plain(GameDataCodec.ZstdStream, batch);
             }
 
             return true;
