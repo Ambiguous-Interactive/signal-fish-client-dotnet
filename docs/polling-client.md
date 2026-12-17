@@ -43,9 +43,11 @@ asks for compact game data also asks for codecs (see
 `WithGameDataBatching(GameDataBatching batching)` returns a copy that
 batches binary game data (`GameDataBatching`, default
 `GameDataBatching.Off`). With `GameDataBatching.PerTick`, every `Poll()`
-first sends the messages held since the previous poll as one frame;
-`FlushGameData()` and `SendBinaryGameDataAndFlush(...)` send them at
-once. See [Delivery](delivery.md#game-data-batching).
+first sends the messages held since the previous poll: in one frame (a
+batch for two or more), or as single frames when the room selects no
+codec or a `zstd` batch is not smaller. `FlushGameData()` and
+`SendBinaryGameDataAndFlush(...)` send them at once. See
+[Delivery](delivery.md#game-data-batching).
 
 ## State accessors
 

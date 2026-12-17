@@ -146,7 +146,7 @@ never wedges a fence.
 | `SendBinaryGameData(ReadOnlyMemory<byte> payload)` | One binary payload, verbatim | relayed as reliable game data |
 | `SendBinaryGameData(ReadOnlyMemory<byte> payload, GameDataClass classification, uint key = 0)` | One binary payload with a v3 class (`key` applies to `Latest`) | relayed as classified game data; `Latest` and `Volatile` need compact game data |
 | `SendBinaryGameDataAndFlush(...)` | As `SendBinaryGameData`, and flushes the held game-data batch with it | as `SendBinaryGameData` |
-| `FlushGameData()` | Queues a flush of the held game-data batch. Refused with `NotConnected` without a live connection, also when nothing is held; on a live connection, queues nothing when no send was held since the last flush | the held messages leave as one batch frame |
+| `FlushGameData()` | Queues a flush of the held game-data batch. Refused with `NotConnected` without a live connection, also when nothing is held; on a live connection, queues nothing when no send was held since the last flush | the held messages leave in one frame (a batch for two or more), or as single frames when the room selects no codec or a `zstd` batch is not smaller (see [Delivery](delivery.md#game-data-batching)) |
 | `SendSignal(in SignalMessage)` | Opaque WebRTC signal for one plan peer | `Signal` on the recipient |
 | `SendTransportStatus(in TransportStatusMessage)` | Local data-path state | `PeerTransportStatus` fan-out |
 | `SendProvideConnectionInfo(in ProvideConnectionInfoMessage)` | Self-declared engine connection info | repeated to peers (the raw material a `host` + `direct` plan is projected from) |
