@@ -126,7 +126,9 @@ Receiving:
   frame's `Seq`.
 - A decoded frame body may not exceed the decode cap:
   `ProtocolInfo.MaxOutboundMessageSize`, or 8 MiB when the server does
-  not send one. A batch holds at most 4,096 messages.
+  not send one. A batch holds at most 4,096 messages. A
+  `MaxOutboundMessageSize` outside `1..=67108864` (the server's bounds)
+  is a lifecycle violation: the client refuses that `ProtocolInfo`.
 - A body that fails to decode, or decodes past the cap, surfaces as
   `DecodeFailed` with `DecodeError.CodecBody` at the body's offset in
   the frame. Its `seq` still counts, so no gap is reported for it.

@@ -127,7 +127,7 @@ uint? version = client.Snapshot.NegotiatedProtocolVersion;
 | `ProtocolInfoMessage.ProtocolVersion` | The negotiated version as the wire carried it. |
 | `ProtocolInfoMessage.MinProtocolVersion` / `MaxProtocolVersion` | The deployment's supported range. |
 | `ProtocolInfoMessage.Transports` | The server-side data-path transport tokens. |
-| `ProtocolInfoMessage.MaxOutboundMessageSize` | The server's outbound per-message byte bound (the client's receive bound; probe fallback default 8 MiB). It is also the game-data codec decode cap (8 MiB when absent). |
+| `ProtocolInfoMessage.MaxOutboundMessageSize` | The server's outbound per-message byte bound (the client's receive bound; probe fallback default 8 MiB). It is also the game-data codec decode cap (8 MiB when absent). A value outside `1..=67108864` is a lifecycle violation, and the client refuses that `ProtocolInfo`. |
 | `ProtocolInfoMessage.GameDataCodecs` | The game-data codecs the server accepted; `null` when it lists none. |
 | `PollEventKind.ProtocolInfo` | The event that carries the payload on both clients. |
 

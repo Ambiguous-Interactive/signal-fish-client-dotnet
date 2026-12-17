@@ -35,6 +35,13 @@ namespace SignalFish.Client.V3
     internal sealed class DeliveryGate : IDisposable
     {
         /// <summary>
+        /// The upper bound of <c>max_outbound_message_size</c> in the
+        /// vendored AsyncAPI authority (<c>1..=67108864</c>). The value is
+        /// also the codec decode cap, so a value past it is refused.
+        /// </summary>
+        private const uint MaxOutboundMessageSizeBound = 67_108_864;
+
+        /// <summary>
         /// True while the quarantine policy suppresses the room's game
         /// data (a violation latched it; the next authoritative rebaseline
         /// or session end clears it).
@@ -326,6 +333,23 @@ namespace SignalFish.Client.V3
         )
         {
             refusal = null;
+            if (
+                maxOutboundMessageSize.HasValue
+                && (
+                    maxOutboundMessageSize.GetValueOrDefault() < 1
+                    || maxOutboundMessageSize.GetValueOrDefault() > MaxOutboundMessageSizeBound
+                )
+            )
+            {
+                refusal =
+                    "lifecycle violation: ProtocolInfo max_outbound_message_size "
+                    + maxOutboundMessageSize
+                        .GetValueOrDefault()
+                        .ToString(CultureInfo.InvariantCulture)
+                    + " violates the vendored authority bounds 1..=67108864";
+                return false;
+            }
+
             bool negotiatedV3 = (negotiatedProtocolVersion ?? 0) >= 3;
             bool compactEchoed =
                 capabilities is not null
@@ -398,7 +422,7 @@ namespace SignalFish.Client.V3
             _senderIndexes.Clear();
             _codecs.ClearConnection();
             _codecDecodeCap = maxOutboundMessageSize.HasValue
-                ? (int)Math.Min(maxOutboundMessageSize.GetValueOrDefault(), int.MaxValue)
+                ? (int)maxOutboundMessageSize.GetValueOrDefault()
                 : GameDataCodecs.DefaultDecodeCap;
             _serverPayloadCap = PayloadCapOf(gameDataLimits, _negotiatedFormat);
             if (!accepted.IsEmpty)

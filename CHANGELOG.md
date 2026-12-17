@@ -59,7 +59,9 @@ changes (CI, tests, tooling, docs) are not listed.
   Inbound codec frames decode before they surface, and a batch surfaces
   one `GameData` event per message with the frame's `Seq`; a body that
   fails to decode surfaces as `DecodeFailed` with the new
-  `DecodeError.CodecBody`, and a broken stream recovers through
+  `DecodeError.CodecBody` (never as an exception from `Poll`), a
+  `ProtocolInfo.MaxOutboundMessageSize` outside `1..=67108864` is a
+  lifecycle violation, and a broken stream recovers through
   `GameDataCodecResync`. `SendBinaryGameData` compresses when every
   other room member can decode the codec; a payload above the codec body
   limit (from `ProtocolInfo.GameDataLimits`, else 64 KiB) does not use

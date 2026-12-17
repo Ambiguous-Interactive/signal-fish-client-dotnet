@@ -267,6 +267,9 @@ namespace SignalFish.Client.Protocol
         /// <summary>The largest window a codec body may use (1 MiB).</summary>
         internal const long MaxWindowBytes = 1L << 20;
 
+        /// <summary>The largest block a zstd frame may decode to (128 KiB): <c>ZSTD_BLOCKSIZE_MAX</c>.</summary>
+        internal const int MaxBlockBytes = 128 * 1024;
+
         internal const string UnknownFrame = "Unknown frame descriptor";
         internal const string UnsupportedParameter = "Unsupported frame parameter";
         internal const string SourceSizeWrong = "Src size is incorrect";
@@ -417,14 +420,37 @@ namespace SignalFish.Client.Protocol
             out string? error
         )
         {
+            return TryFindFrameLength(frame, out length, out _, out error);
+        }
+
+        /// <summary>
+        /// As above, and the most bytes the frame can decode to
+        /// (<paramref name="maxOutput"/>): a raw or RLE block decodes to
+        /// the size in its header, and a compressed block to at most the
+        /// block maximum, the smaller of the window and 128 KiB.
+        /// </summary>
+        internal static bool TryFindFrameLength(
+            ReadOnlySpan<byte> frame,
+            out int length,
+            out long maxOutput,
+            out string? error
+        )
+        {
             length = 0;
-            Step header = ReadFrameHeader(frame, out int position, out _, out bool hasChecksum);
+            maxOutput = 0;
+            Step header = ReadFrameHeader(
+                frame,
+                out int position,
+                out ulong windowSize,
+                out bool hasChecksum
+            );
             if (header != Step.Complete)
             {
                 error = ErrorName(header);
                 return false;
             }
 
+            long blockMax = (long)Math.Min(windowSize, MaxBlockBytes);
             while (true)
             {
                 Step block = ReadBlock(frame, position, out int blockEnd, out bool last);
@@ -434,6 +460,10 @@ namespace SignalFish.Client.Protocol
                     return false;
                 }
 
+                int blockHeader =
+                    frame[position] | (frame[position + 1] << 8) | (frame[position + 2] << 16);
+                bool compressed = ((blockHeader >> 1) & 0x03) == 2;
+                maxOutput += compressed ? blockMax : blockHeader >> 3;
                 position = blockEnd;
                 if (last)
                 {
@@ -613,8 +643,9 @@ namespace SignalFish.Client.Protocol
                 failure = default;
                 return true;
             }
-            catch (ZstdException exception)
+            catch (Exception exception)
             {
+                // Any fault sends the payload plain: it must never reach the session loop.
                 body = Array.Empty<byte>();
                 failure = new CodecFailure(CodecErrorKind.Zstd, 0, exception.Message);
                 return false;
@@ -629,6 +660,9 @@ namespace SignalFish.Client.Protocol
     /// </summary>
     internal sealed class ZstdBodyDecoder : IDisposable
     {
+        /// <summary>The longest decoded body: the largest byte array .NET allocates.</summary>
+        internal const int MaxOutputLength = 0x7FFF_FFC7;
+
         private readonly Decompressor _decompressor = new Decompressor();
 
         /// <inheritdoc />
@@ -672,7 +706,14 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            if (!ZstdFrameWalker.TryFindFrameLength(frame, out int frameLength, out string? zstd))
+            if (
+                !ZstdFrameWalker.TryFindFrameLength(
+                    frame,
+                    out int frameLength,
+                    out long frameOutput,
+                    out string? zstd
+                )
+            )
             {
                 failure = new CodecFailure(CodecErrorKind.Zstd, 0, zstd);
                 return false;
@@ -684,27 +725,38 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            byte[] output = new byte[(int)length + 1];
+            /*
+                One byte past the length finds a frame that decodes to
+                more. The frame decodes to at most frameOutput bytes, so
+                a claimed length above that allocates only for what the
+                frame can give, and still fails as a mismatch.
+            */
+            long capacity = Math.Min(length, frameOutput) + 1;
+            if (capacity > MaxOutputLength)
+            {
+                failure = new CodecFailure(CodecErrorKind.LengthAboveLimit, maxLength);
+                return false;
+            }
+
             try
             {
-                if (
-                    !_decompressor.TryUnwrap(frame, output, out int written)
-                    || written != (int)length
-                )
+                byte[] output = new byte[(int)capacity];
+                if (!_decompressor.TryUnwrap(frame, output, out int written) || written != length)
                 {
                     failure = new CodecFailure(CodecErrorKind.LengthMismatch);
                     return false;
                 }
+
+                payload = new ReadOnlyMemory<byte>(output, 0, written);
+                failure = default;
+                return true;
             }
-            catch (ZstdException exception)
+            catch (Exception exception)
             {
+                // Any fault is a body failure: it must never escape Poll or the session loop.
                 failure = new CodecFailure(CodecErrorKind.Zstd, 0, exception.Message);
                 return false;
             }
-
-            payload = new ReadOnlyMemory<byte>(output, 0, (int)length);
-            failure = default;
-            return true;
         }
     }
 
@@ -773,8 +825,9 @@ namespace SignalFish.Client.Protocol
                     return true;
                 }
             }
-            catch (ZstdException exception)
+            catch (Exception exception)
             {
+                // Any fault ends the stream: it must never reach the session loop.
                 failure = new CodecFailure(CodecErrorKind.Zstd, 0, exception.Message);
             }
 
@@ -929,8 +982,9 @@ namespace SignalFish.Client.Protocol
             {
                 decoded = Run(body, maxLength, out payload, out failure);
             }
-            catch (ZstdException exception)
+            catch (Exception exception)
             {
+                // Any fault is a body failure: it must never escape Poll or the session loop.
                 failure = new CodecFailure(CodecErrorKind.Zstd, 0, exception.Message);
                 decoded = false;
             }
@@ -942,6 +996,33 @@ namespace SignalFish.Client.Protocol
             }
 
             return decoded;
+        }
+
+        /// <summary>
+        /// The output length that finds a payload above
+        /// <paramref name="maxLength"/>: one byte more, but never past the
+        /// largest byte array.
+        /// </summary>
+        internal static long OutputLimit(int maxLength)
+        {
+            return Math.Min((long)maxLength + 1, ZstdBodyDecoder.MaxOutputLength);
+        }
+
+        /// <summary>
+        /// The next output length after <paramref name="current"/>: double,
+        /// at least the first output, at most <paramref name="limit"/>.
+        /// False when the output is at the limit and cannot grow.
+        /// </summary>
+        internal static bool TryGrowLength(int current, long limit, out int next)
+        {
+            next = current;
+            if (current >= limit)
+            {
+                return false;
+            }
+
+            next = (int)Math.Min(Math.Max((long)current * 2, FirstOutput), limit);
+            return true;
         }
 
         private static CodecFailure ZstdFailure(ZstdFrameWalker.Step step)
@@ -1063,7 +1144,7 @@ namespace SignalFish.Client.Protocol
             out CodecFailure failure
         )
         {
-            long limit = (long)maxLength + 1;
+            long limit = OutputLimit(maxLength);
             output = new byte[(int)Math.Min(FirstOutput, limit)];
             written = 0;
             int consumed = 0;
@@ -1102,16 +1183,13 @@ namespace SignalFish.Client.Protocol
                     return true;
                 }
 
-                if (output.Length >= limit)
+                if (!TryGrowLength(output.Length, limit, out int next))
                 {
                     failure = new CodecFailure(CodecErrorKind.LengthAboveLimit, maxLength);
                     return false;
                 }
 
-                Array.Resize(
-                    ref output,
-                    (int)Math.Min(Math.Max((long)output.Length * 2, FirstOutput), limit)
-                );
+                Array.Resize(ref output, next);
             }
         }
     }

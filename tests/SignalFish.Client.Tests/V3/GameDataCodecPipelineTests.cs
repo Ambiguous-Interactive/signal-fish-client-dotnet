@@ -3,6 +3,7 @@ namespace SignalFish.Client.Tests.V3
     using System;
     using System.Buffers;
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -42,7 +43,8 @@ namespace SignalFish.Client.Tests.V3
                 bool codecs = true,
                 GameDataCodecSet? accepted = null,
                 DeliveryViolationPolicy policy = DeliveryViolationPolicy.Quarantine,
-                bool join = true
+                bool join = true,
+                uint? maxOutbound = null
             )
             {
                 Gate = new DeliveryGate(policy);
@@ -55,7 +57,9 @@ namespace SignalFish.Client.Tests.V3
                 string ids = accepted.HasValue
                     ? (accepted.GetValueOrDefault().Contains(GameDataCodec.Zstd) ? "[0]" : "[1]")
                     : "[0, 1]";
-                FrameTranslation info = FeedText(ProtocolInfoWire(codecs ? ids : null, null));
+                FrameTranslation info = FeedText(
+                    ProtocolInfoWire(codecs ? ids : null, maxOutbound)
+                );
                 Assert.That(
                     info.Event.Kind,
                     Is.EqualTo(PollEventKind.ProtocolInfo),
@@ -213,6 +217,101 @@ namespace SignalFish.Client.Tests.V3
                 Is.EqualTo(65152),
                 "the connection's cap ends with it"
             );
+        }
+
+        [TestCase(0u, false)]
+        [TestCase(1u, true)]
+        [TestCase(67_108_864u, true)]
+        [TestCase(67_108_865u, false)]
+        [TestCase(uint.MaxValue, false)]
+        public void TheMaxOutboundMessageSizeMustBeWithinItsBounds(uint size, bool valid)
+        {
+            using DeliveryGate gate = RequestingGate();
+            Assert.That(
+                gate.OnProtocolInfo(
+                    3,
+                    CanonicalFormats,
+                    CodecEcho,
+                    GameDataCodecSet.All,
+                    size,
+                    out string? refusal
+                ),
+                Is.EqualTo(valid),
+                refusal
+            );
+            if (valid)
+            {
+                Assert.That(gate.CodecDecodeCap, Is.EqualTo((int)size));
+                return;
+            }
+
+            Assert.That(
+                refusal,
+                Is.EqualTo(
+                    "lifecycle violation: ProtocolInfo max_outbound_message_size "
+                        + size.ToString(CultureInfo.InvariantCulture)
+                        + " violates the vendored authority bounds 1..=67108864"
+                )
+            );
+            Assert.That(gate.IsGameDataCodecsNegotiated, Is.False);
+            Assert.That(gate.CodecDecodeCap, Is.EqualTo(GameDataCodecs.DefaultDecodeCap));
+
+            // Through the pipeline the frame is a violation, and the session never applies it.
+            SignalFishStateMachine machine = new SignalFishStateMachine();
+            using DeliveryGate fed = RequestingGate();
+            FramePipeline.Translate(
+                new TransportFrame(
+                    Encoding.UTF8.GetBytes(ProtocolInfoWire("[0, 1]", size)),
+                    isText: true
+                ),
+                1 << 20,
+                fed,
+                machine,
+                out FrameTranslation translated
+            );
+            Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.ProtocolViolation));
+            Assert.That(translated.HasFact, Is.False);
+        }
+
+        [Test]
+        public void ACraftedLengthAtTheLargestDecodeCapSurfacesDecodeFailed()
+        {
+            Pipeline pipeline = new Pipeline(maxOutbound: 67_108_864);
+            Assert.That(pipeline.Gate.CodecDecodeCap, Is.EqualTo(67_108_864));
+            byte[] body =
+            {
+                0xff,
+                0xff,
+                0xff,
+                0xff,
+                0x07,
+                0x28,
+                0xb5,
+                0x2f,
+                0xfd,
+                0x00,
+                0x48,
+                0x01,
+                0x00,
+                0x00,
+            };
+            ulong seq = 43;
+            foreach (bool batch in new[] { false, true })
+            {
+                FrameTranslation translated = default;
+                byte[] frame = ServerFrame(
+                    GameDataFormatToken.MessagePack,
+                    GameDataClass.Reliable,
+                    0,
+                    seq++,
+                    CompactCodecSection.Plain(GameDataCodec.Zstd, batch),
+                    body
+                );
+                Assert.That(() => translated = pipeline.Feed(frame), Throws.Nothing);
+                Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.DecodeFailed));
+                Assert.That(translated.Event.Error, Is.EqualTo(DecodeError.CodecBody));
+                Assert.That(translated.Event.ErrorOffset, Is.EqualTo(frame.Length - body.Length));
+            }
         }
 
         [TestCase(
