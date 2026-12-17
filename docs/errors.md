@@ -52,6 +52,7 @@ if (!send.Accepted)
 | `AuthorityRequired` | `SendAuthorityRequest(false)` was refused: this connection does not hold the authority. |
 | `ProtocolUnsupported` | A v3-only send was refused because the connection has not negotiated v3 (either `ProtocolInfo` has not arrived yet, or it negotiated the v2 relay floor). Checked last — membership and role verdicts take precedence. |
 | `BinaryFormatNotNegotiated` | A `SendBinaryGameData` was refused because the session negotiated the JSON game-data encoding (or none). Checked after the v3 verdict — the encoding rides a negotiated-v3 connection. |
+| `CompactGameDataNotNegotiated` | A `SendBinaryGameData` with `GameDataClass.Latest` or `GameDataClass.Volatile` was refused because the connection did not negotiate compact game data (without it, binary game data is always reliable). Checked after `BinaryFormatNotNegotiated`. See [Delivery](delivery.md#compact-game-data). |
 | `SessionPlanUnavailable` | A `SendSignal` was refused: no `SessionPlan` has been observed on this connection, the selected transport is not webrtc, or the target is not a plan peer. |
 | `StaleSessionGeneration` | A `SendSignal` was refused because its generation does not match the latest plan's generation (a re-plan superseded it). Stamp signals from the current plan's generation. |
 
@@ -175,6 +176,19 @@ Binary game-data lane (MessagePack):
 | `DuplicateField` | A known map key repeats. |
 | `MissingField` | A required map key is absent. |
 | `InvalidFieldValue` | A map value violates its field contract (shape, token, or stamp). |
+
+Compact game-data lane (see [Delivery](delivery.md#compact-game-data)):
+
+| Value | When |
+|---|---|
+| `Truncated` | The frame is empty, or ends inside or before a varint field. |
+| `RefusedHeader` | The header names a reserved frame kind, the reserved class `11`, an addressed frame that is not reliable, or sets the codec bit (`X`), which this client does not negotiate. |
+| `InvalidVarint` | A varint is not in its shortest form, or overflows its field (`u32` index or key, `u64` sequence). |
+| `InvalidFieldValue` | The frame's `seq` (or receipt) is zero. |
+
+An `enc` = json payload that is not one JSON value fails with the JSON
+lane's reasons (`InvalidToken`, `Truncated`, `DepthExceeded`,
+`TrailingContent`) at its offset in the frame.
 
 `None` is the sentinel; a `DecodeFailed` event always carries a real error.
 

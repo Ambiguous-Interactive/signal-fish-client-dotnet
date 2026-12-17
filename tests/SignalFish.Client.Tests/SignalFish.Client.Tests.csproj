@@ -111,8 +111,9 @@
             CopyToOutputDirectory="PreserveNewest"
             LinkBase="Golden\"
         />
-        <!-- The msgpack-frame fuzz corpus (owned by the fuzz host project)
-             travels with the test output for the corpus-contract test. -->
+        <!-- The msgpack-frame and compact-frame fuzz corpora (owned by the
+             fuzz host project) travel with the test output for the
+             corpus-contract tests. -->
         <Content
             Include="..\SignalFish.Client.FuzzTests\Corpus\**\*.bin"
             CopyToOutputDirectory="PreserveNewest"

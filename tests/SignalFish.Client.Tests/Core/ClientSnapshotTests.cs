@@ -322,6 +322,23 @@ namespace SignalFish.Client.Tests.Core
                         "other-token"
                     )
                 ),
+                (
+                    "compact game data",
+                    new ClientSnapshot(
+                        true,
+                        true,
+                        true,
+                        RoomRole.Player,
+                        PlayerId,
+                        RoomId,
+                        RoomCode,
+                        JoinToken,
+                        isAuthority: false,
+                        negotiatedProtocolVersion: null,
+                        quarantined: false,
+                        compactGameData: true
+                    )
+                ),
             };
 
             ClientSnapshot baseline = machine.CreateSnapshot();

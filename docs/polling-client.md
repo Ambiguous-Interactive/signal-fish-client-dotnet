@@ -195,11 +195,14 @@ warns).
 ## How the v3 lanes surface
 
 - **Binary game data** rides physical binary frames and surfaces as a
-  regular `GameData` event — always `GameDataClass.Reliable`, no class
-  metadata, gated through the same delivery engine as JSON game data. It
-  requires a negotiated-v3 connection with a non-JSON encoding; the
-  delivery gate refuses any binary frame outside that contract before it
-  can decode into game data.
+  regular `GameData` event, gated through the same delivery engine as
+  JSON game data. Without compact frames it is always
+  `GameDataClass.Reliable` with no class metadata, and it requires a
+  negotiated-v3 connection with a non-JSON encoding; the delivery gate
+  refuses any binary frame outside that contract before it can decode
+  into game data. With compact game data negotiated, every relayed
+  game-data frame arrives as a compact binary frame carrying its class
+  and key — see [Delivery](delivery.md#compact-game-data).
 - **Delivery accounting** arrives as `DeliveryReport` (per-class counters
   plus withheld ranges) and `RelayStats` (per-interval counters). A
   delivery-accountability violation surfaces as a `ProtocolViolation` event

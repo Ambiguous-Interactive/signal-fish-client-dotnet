@@ -54,7 +54,16 @@ namespace SignalFish.Client.Protocol
         /// <summary>A required binary map key is absent.</summary>
         MissingField = 13,
 
-        /// <summary>A binary map value violates its field contract (shape, token, or stamp).</summary>
+        /// <summary>A binary frame value violates its field contract (shape, token, or stamp; a compact frame's zero <c>seq</c>).</summary>
         InvalidFieldValue = 14,
+
+        /// <summary>
+        /// The compact frame header names a reserved kind, class <c>11</c>,
+        /// a non-reliable addressed frame, or sets the reserved X bit.
+        /// </summary>
+        RefusedHeader = 15,
+
+        /// <summary>A compact frame varint is not in its shortest form or is out of range.</summary>
+        InvalidVarint = 16,
     }
 }

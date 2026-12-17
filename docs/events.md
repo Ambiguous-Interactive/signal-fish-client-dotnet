@@ -138,8 +138,8 @@ types themselves:
 | `TransportClose` | `Code`, `Kind` | `Disconnected` |
 | `ReconnectStatus` | `Attempt`, `BackoffMilliseconds`, `LastReason?` | `Reconnecting`, `ReconnectAbandoned` |
 | `LobbyStateChangedMessage` | `LobbyState`, `ReadyPlayers`, `AllReady` | `LobbyStateChanged` |
-| `PlayerJoinedMessage` | `Player` (`PlayerInfo`: `Id`, `Name`, `IsAuthority`, `IsReady`, `ConnectedAt?`, `Epoch?`, `Seq?`) | `PlayerJoined` |
-| `PlayerReconnectedMessage` | `PlayerId`, `Epoch?`, `Player?` (`PlayerInfo` current name/readiness/authority; older servers omit it) | `PlayerReconnected` |
+| `PlayerJoinedMessage` | `Player` (`PlayerInfo`: `Id`, `Name`, `IsAuthority`, `IsReady`, `ConnectedAt?`, `Epoch?`, `Seq?`, `SenderIndex?`) | `PlayerJoined` |
+| `PlayerReconnectedMessage` | `PlayerId`, `Epoch?`, `Player?` (`PlayerInfo` current name/readiness/authority; older servers omit it), `SenderIndex?` (compact game data only) | `PlayerReconnected` |
 | `GameStartingMessage` | `PeerConnections` (`PeerConnection`: `PlayerId`, `PlayerName`, `IsAuthority`, `RelayType`, `ConnectionInfo?` — a five-variant union: `direct`, `unity_relay`, `relay`, `webrtc`, `custom`; only a variant's own fields are populated) | `GameStarting` |
 | `AuthorityResponseMessage` | `Granted`, `Reason?` | `AuthorityResponse` |
 | `AuthorityChangedMessage` | `AuthorityPlayer?`, `YouAreAuthority` | `AuthorityChanged` |

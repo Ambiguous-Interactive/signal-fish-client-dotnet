@@ -9,8 +9,9 @@ namespace SignalFish.Client.FuzzTests
     /// <summary>
     /// Coverage-guided codec fuzz host (PLAN M1.5). Select a target with the
     /// SIGNALFISH_FUZZ_TARGET environment variable: "reader" (envelope decode
-    /// totality), "writer" (encode validity + roundtrip identity), or
-    /// "msgpack-frame" (binary game-data decode over both protocol shapes).
+    /// totality), "writer" (encode validity + roundtrip identity),
+    /// "msgpack-frame" (binary game-data decode over both protocol shapes),
+    /// or "compact-frame" (compact game-data decode in both directions).
     /// Under the libfuzzer-dotnet driver each target loops forever; standalone
     /// (no driver) the first argument is executed once, which keeps local
     /// red-green checks bounded.
@@ -132,7 +133,7 @@ namespace SignalFish.Client.FuzzTests
             if (args.Length == 0 && !RunningUnderLibFuzzer())
             {
                 Console.Error.WriteLine(
-                    "Usage: SIGNALFISH_FUZZ_TARGET=reader|writer|msgpack-frame dotnet SignalFish.Client.FuzzTests.dll [input-file]"
+                    "Usage: SIGNALFISH_FUZZ_TARGET=reader|writer|msgpack-frame|compact-frame dotnet SignalFish.Client.FuzzTests.dll [input-file]"
                 );
                 return 2;
             }
@@ -148,9 +149,12 @@ namespace SignalFish.Client.FuzzTests
                 case "msgpack-frame":
                     Fuzzer.LibFuzzer.Run(WithCrashDump(FuzzMsgPackFrame));
                     return 0;
+                case "compact-frame":
+                    Fuzzer.LibFuzzer.Run(WithCrashDump(FuzzCompactFrame));
+                    return 0;
                 default:
                     Console.Error.WriteLine(
-                        "Set SIGNALFISH_FUZZ_TARGET to 'reader', 'writer', or 'msgpack-frame'."
+                        "Set SIGNALFISH_FUZZ_TARGET to 'reader', 'writer', 'msgpack-frame', or 'compact-frame'."
                     );
                     return 2;
             }
@@ -314,6 +318,93 @@ namespace SignalFish.Client.FuzzTests
             if (v2)
             {
                 AssertConsistent("v2", decodedV2, expectStamps: false);
+            }
+        }
+
+        /// <summary>
+        /// The compact game-data decoder (#173) is total in both
+        /// directions: arbitrary bytes never throw, a refusal carries a
+        /// reason and an in-range offset that maps to a public decode
+        /// error, and every accepted frame has one wire form (its
+        /// encoding is the input itself), so no two inputs decode to the
+        /// same frame.
+        /// </summary>
+        private static void FuzzCompactFrame(ReadOnlySpan<byte> input)
+        {
+            byte[] frame = input.ToArray();
+
+            bool server = CompactGameDataFrame.TryDecodeServer(
+                frame,
+                out CompactGameDataFrame serverFrame,
+                out CompactFrameRefusal serverRefusal
+            );
+            bool client = CompactGameDataFrame.TryDecodeClient(
+                frame,
+                out CompactGameDataFrame clientFrame,
+                out CompactFrameRefusal clientRefusal
+            );
+            AssertBoundedRefusal("server", frame.Length, server, serverRefusal);
+            AssertBoundedRefusal("client", frame.Length, client, clientRefusal);
+
+            if (server)
+            {
+                ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>(frame.Length);
+                if (
+                    !serverFrame.TryEncodeServer(output, out _)
+                    || !output.WrittenSpan.SequenceEqual(frame)
+                    || serverFrame.ServerLength != frame.Length
+                )
+                {
+                    throw new InvalidOperationException(
+                        "server: an accepted frame does not re-encode to its input."
+                    );
+                }
+            }
+
+            if (client)
+            {
+                ArrayBufferWriter<byte> output = new ArrayBufferWriter<byte>(frame.Length);
+                clientFrame.EncodeClient(output);
+                if (
+                    !output.WrittenSpan.SequenceEqual(frame)
+                    || clientFrame.ClientLength != frame.Length
+                )
+                {
+                    throw new InvalidOperationException(
+                        "client: an accepted frame does not re-encode to its input."
+                    );
+                }
+            }
+        }
+
+        private static void AssertBoundedRefusal(
+            string direction,
+            int frameLength,
+            bool decoded,
+            CompactFrameRefusal refusal
+        )
+        {
+            if (decoded)
+            {
+                return;
+            }
+
+            if (
+                refusal.Error == default(CompactFrameError)
+                || refusal.ToDecodeError() == default(DecodeError)
+                || string.IsNullOrEmpty(refusal.ToString())
+            )
+            {
+                throw new InvalidOperationException(
+                    $"{direction}: a refused frame carries no reason."
+                );
+            }
+
+            if (refusal.Offset < 0 || refusal.Offset > frameLength)
+            {
+                throw new InvalidOperationException(
+                    $"{direction}: refusal offset {refusal.Offset} outside [0, {frameLength}]."
+                );
             }
         }
 

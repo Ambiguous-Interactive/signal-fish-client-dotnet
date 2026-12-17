@@ -60,7 +60,25 @@ namespace SignalFish.Client.V3
         internal bool IsBinaryGameDataNegotiated =>
             _protocolInfoSeen && _negotiatedFormat != GameDataFormatToken.Json;
 
+        /// <summary>
+        /// Gets whether this connection negotiated compact game-data
+        /// frames: the outgoing <c>Authenticate</c> requested
+        /// <c>compact_game_data</c> and a v3 <c>ProtocolInfo</c> echoed it.
+        /// Every inbound binary frame is then a compact frame, and every
+        /// binary send is framed as one.
+        /// </summary>
+        /// <remarks>
+        /// Read by send paths on other threads like
+        /// <see cref="IsBinaryGameDataNegotiated"/>; the same reasoning
+        /// applies (settled once per connection, tear-free).
+        /// </remarks>
+        internal bool IsCompactGameDataNegotiated => _compactGameData;
+
+        /// <summary>Gets the room's compact sender-index table (empty unless compact frames were negotiated).</summary>
+        internal SenderIndexTable SenderIndexes => _senderIndexes;
+
         private readonly DeliveryViolationPolicy _policy;
+        private readonly SenderIndexTable _senderIndexes = new SenderIndexTable();
         private DeliveryAccountability _engine = new DeliveryAccountability(false);
         private bool _protocolInfoSeen;
         private bool _protocolV3;
@@ -69,6 +87,8 @@ namespace SignalFish.Client.V3
         private string? _requestedFormatToken;
         private GameDataFormatToken _requestedFormat;
         private GameDataFormatToken _negotiatedFormat = GameDataFormatToken.Json;
+        private bool _compactRequested;
+        private bool _compactGameData;
 
         /// <summary>Initializes the gate with the configured policy (default quarantine).</summary>
         internal DeliveryGate(DeliveryViolationPolicy policy)
@@ -124,11 +144,67 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// Refuses a binary send class outside Reliable, Latest, and
+        /// Volatile (a caller bug, like an unset <c>GameDataMessage</c>
+        /// class).
+        /// </summary>
+        internal static void RequireBinaryClass(GameDataClass classification)
+        {
+            if (
+                classification != GameDataClass.Reliable
+                && classification != GameDataClass.Latest
+                && classification != GameDataClass.Volatile
+            )
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(classification),
+                    "Binary game data needs the Reliable, Latest, or Volatile class."
+                );
+            }
+        }
+
+        /// <summary>
+        /// Records whether the outgoing <c>Authenticate</c> requested
+        /// <c>compact_game_data</c> (the wire is the one source of truth,
+        /// as for <see cref="NoteRequestedFormat"/>). Ignored once
+        /// negotiation settled.
+        /// </summary>
+        internal void NoteRequestedCapabilities(IReadOnlyList<string>? requestedCapabilities)
+        {
+            if (_protocolInfoSeen)
+            {
+                return;
+            }
+
+            _compactRequested =
+                requestedCapabilities is not null
+                && ContainsToken(
+                    requestedCapabilities,
+                    SignalFishClientInfo.CompactGameDataCapability
+                );
+        }
+
+        /// <summary>
+        /// Swaps the engine for the negotiated version without a
+        /// capability list (no capability is echoed).
+        /// </summary>
+        internal bool OnProtocolInfo(
+            uint? negotiatedProtocolVersion,
+            IReadOnlyList<string>? gameDataFormats,
+            out string? refusal
+        )
+        {
+            return OnProtocolInfo(negotiatedProtocolVersion, gameDataFormats, null, out refusal);
+        }
+
+        /// <summary>
         /// Swaps the engine for the negotiated version — once per
         /// connection: a same-version <c>ProtocolInfo</c> re-echo is
         /// absorbed (the cursors and gap ledger survive), a genuinely
         /// different echo re-swaps so the engine matches the negotiated
-        /// floor. The advertised <c>game_data_formats</c> must match the
+        /// floor. An echoed <c>compact_game_data</c> must be a v3 echo of
+        /// this connection's request; then compact frames apply. The
+        /// advertised <c>game_data_formats</c> must match the
         /// canonical negotiation order (<c>[json]</c> or
         /// <c>[json, message_pack]</c>; an absent or empty list — a
         /// legacy server — is tolerated with JSON effective), and settle
@@ -140,17 +216,31 @@ namespace SignalFish.Client.V3
         internal bool OnProtocolInfo(
             uint? negotiatedProtocolVersion,
             IReadOnlyList<string>? gameDataFormats,
+            IReadOnlyList<string>? capabilities,
             out string? refusal
         )
         {
             refusal = null;
-            if (_protocolInfoSeen)
+            bool negotiatedV3 = (negotiatedProtocolVersion ?? 0) >= 3;
+            if (_protocolInfoSeen && negotiatedV3 == _protocolV3)
             {
-                bool negotiatedV3 = (negotiatedProtocolVersion ?? 0) >= 3;
-                if (negotiatedV3 == _protocolV3)
-                {
-                    return true;
-                }
+                return true;
+            }
+
+            bool compactEchoed =
+                capabilities is not null
+                && ContainsToken(capabilities, SignalFishClientInfo.CompactGameDataCapability);
+            if (compactEchoed && !negotiatedV3)
+            {
+                refusal =
+                    "lifecycle violation: ProtocolInfo advertised compact_game_data below protocol v3";
+                return false;
+            }
+
+            if (compactEchoed && !_compactRequested)
+            {
+                refusal = "lifecycle violation: ProtocolInfo enabled unrequested compact_game_data";
+                return false;
             }
 
             if (!ResolveFormatNegotiation(gameDataFormats, out refusal))
@@ -159,8 +249,10 @@ namespace SignalFish.Client.V3
             }
 
             _protocolInfoSeen = true;
-            _protocolV3 = (negotiatedProtocolVersion ?? 0) >= 3;
+            _protocolV3 = negotiatedV3;
+            _compactGameData = compactEchoed;
             _engine = new DeliveryAccountability(_protocolV3);
+            _senderIndexes.Clear();
             return true;
         }
 
@@ -178,7 +270,7 @@ namespace SignalFish.Client.V3
                     "lifecycle violation: binary game data arrived before"
                     + " game-data format negotiation completed";
             }
-            else if (!IsBinaryGameDataNegotiated)
+            else if (!IsBinaryGameDataNegotiated && !_compactGameData)
             {
                 diagnostic =
                     "delivery accountability violation: physical binary frame"
@@ -214,10 +306,90 @@ namespace SignalFish.Client.V3
             return Refuse(diagnostic, baseline: false);
         }
 
+        /// <summary>
+        /// Refuses a well-formed compact frame whose shape this connection
+        /// did not negotiate. Its payload never surfaces, under every
+        /// policy.
+        /// </summary>
+        internal GateVerdict RefuseCompactRepresentation(string shape)
+        {
+            return Refuse(
+                "delivery accountability violation: compact frame representation carried " + shape,
+                baseline: true
+            );
+        }
+
+        /// <summary>
+        /// Resolves a compact frame's <c>sender_index</c> to its player
+        /// incarnation. False means the index is unknown or retired: the
+        /// violation applies per policy and the payload never surfaces.
+        /// </summary>
+        internal bool TryResolveSender(
+            uint senderIndex,
+            out Guid playerId,
+            out uint? epoch,
+            out GateVerdict verdict
+        )
+        {
+            if (
+                _senderIndexes.TryResolve(
+                    senderIndex,
+                    _engine,
+                    out playerId,
+                    out epoch,
+                    out string? diagnostic
+                )
+            )
+            {
+                verdict = default;
+                return true;
+            }
+
+            verdict = Refuse(diagnostic!, baseline: true);
+            return false;
+        }
+
+        /// <summary>
+        /// Retires a compact index once the frame just recorded covered
+        /// its departed incarnation (whether or not the frame passed).
+        /// </summary>
+        internal void AfterCompactFrame(uint senderIndex)
+        {
+            _senderIndexes.AfterFrame(senderIndex, _engine);
+        }
+
+        /// <summary>
+        /// The physical binary frame for one binary game-data send: the
+        /// raw payload on a legacy connection, or a compact broadcast
+        /// frame whose <c>enc</c> is the negotiated binary format.
+        /// </summary>
+        internal byte[] FrameBinaryGameData(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key
+        )
+        {
+            if (!_compactGameData)
+            {
+                return payload.ToArray();
+            }
+
+            CompactGameDataFrame frame = CompactGameDataFrame.ClientBroadcast(
+                _negotiatedFormat,
+                classification,
+                key,
+                payload
+            );
+            byte[] wire = new byte[frame.ClientLength];
+            frame.WriteClient(wire);
+            return wire;
+        }
+
         /// <summary>Clears the room-scoped cursors and the quarantine latch (room exit).</summary>
         internal void ResetRoom()
         {
             _engine.ResetRoom();
+            _senderIndexes.Clear();
             _quarantined = false;
         }
 
@@ -236,12 +408,24 @@ namespace SignalFish.Client.V3
             _negotiatedFormat = GameDataFormatToken.Json;
             _requestedFormatToken = null;
             _downgradeNoticeSeen = false;
+            _compactRequested = false;
+            _compactGameData = false;
+            _senderIndexes.Clear();
         }
 
-        /// <summary>Feeds a room snapshot (join) as the authoritative sender baseline.</summary>
-        internal GateVerdict RebaselineSnapshot(IReadOnlyList<PlayerInfo> players)
+        /// <summary>
+        /// Feeds a room snapshot (join) as the authoritative sender
+        /// baseline. On a compact connection every player must carry a
+        /// unique <c>sender_index</c>, and the accepted snapshot replaces
+        /// the sender-index table.
+        /// </summary>
+        internal GateVerdict RebaselineSnapshot(
+            IReadOnlyList<PlayerInfo> players,
+            string source = "RoomJoined"
+        )
         {
             List<SenderBaseline>? mapped = MapRoster(players, "snapshot", out string? failure);
+            failure ??= ValidateSnapshotIndexes(source, players);
             if (failure != null)
             {
                 return Refuse(failure, baseline: true);
@@ -251,6 +435,7 @@ namespace SignalFish.Client.V3
                 _engine.RebaselineSnapshot(mapped, out string? diagnostic),
                 diagnostic
             );
+            ApplySnapshotIndexes(players, verdict);
             return Accept(verdict);
         }
 
@@ -268,6 +453,7 @@ namespace SignalFish.Client.V3
                 "reconnect snapshot",
                 out string? failure
             );
+            failure ??= ValidateSnapshotIndexes("Reconnected", players);
             if (failure != null)
             {
                 return Refuse(failure, baseline: true);
@@ -277,12 +463,27 @@ namespace SignalFish.Client.V3
                 _engine.RebaselineReconnected(mapped, watermarks, out string? diagnostic),
                 diagnostic
             );
+            ApplySnapshotIndexes(players, verdict);
             return Accept(verdict);
         }
 
-        /// <summary>Feeds a joined player's incarnation baseline.</summary>
+        /// <summary>
+        /// Feeds a joined player's incarnation baseline. On a compact
+        /// connection the player must carry an unused
+        /// <c>sender_index</c>; a refused index never applies, under
+        /// every policy.
+        /// </summary>
         internal GateVerdict NotePlayerJoined(in PlayerInfo player)
         {
+            if (_compactGameData)
+            {
+                string? indexFailure = _senderIndexes.ValidateJoin(player);
+                if (indexFailure != null)
+                {
+                    return Refuse(indexFailure, baseline: true);
+                }
+            }
+
             string? failure = MapBaseline(player, "PlayerJoined", out SenderBaseline baseline);
             if (failure != null)
             {
@@ -295,25 +496,86 @@ namespace SignalFish.Client.V3
                 return default;
             }
 
-            return Settle(_engine.NotePlayerJoined(baseline, out string? diagnostic), diagnostic);
+            GateVerdict verdict = Settle(
+                _engine.NotePlayerJoined(baseline, out string? diagnostic),
+                diagnostic
+            );
+            if (_compactGameData && !verdict.Suppress)
+            {
+                _senderIndexes.Join(player, _engine);
+            }
+
+            return verdict;
         }
 
-        /// <summary>Feeds a departed player's terminal watermark.</summary>
+        /// <summary>
+        /// Feeds a departed player's terminal watermark. On a compact
+        /// connection the incarnation's index becomes departed, and stays
+        /// resolvable until its frames and gaps cover <c>final_seq</c>.
+        /// </summary>
         internal GateVerdict NotePlayerLeft(Guid playerId, uint? epoch, ulong? finalSeq)
         {
-            return Settle(
+            GateVerdict verdict = Settle(
                 _engine.NotePlayerLeft(playerId, epoch, finalSeq, out string? diagnostic),
                 diagnostic
             );
+            if (_compactGameData && !verdict.Suppress)
+            {
+                _senderIndexes.Leave(playerId, epoch, _engine);
+            }
+
+            return verdict;
         }
 
-        /// <summary>Feeds a reconnected player's incarnation boundary.</summary>
-        internal GateVerdict NotePlayerReconnected(Guid playerId, uint? epoch)
+        /// <summary>
+        /// Checks a compact <c>PlayerReconnected</c> before any other
+        /// lifecycle rule: it must name the new incarnation's unused
+        /// <c>sender_index</c>, and its player snapshot must name the same
+        /// one. A refusal never applies, under every policy; a default
+        /// verdict means proceed.
+        /// </summary>
+        internal GateVerdict ValidateReconnectIndex(
+            Guid playerId,
+            uint? epoch,
+            uint? senderIndex,
+            PlayerInfo? player
+        )
         {
-            return Settle(
+            if (!_compactGameData)
+            {
+                return default;
+            }
+
+            string? failure = _senderIndexes.ValidateReconnect(
+                playerId,
+                epoch,
+                senderIndex,
+                player
+            );
+            return failure == null ? default : Refuse(failure, baseline: true);
+        }
+
+        /// <summary>
+        /// Feeds a reconnected player's incarnation boundary. On a compact
+        /// connection the new index joins the table and supersedes the
+        /// old one.
+        /// </summary>
+        internal GateVerdict NotePlayerReconnected(
+            Guid playerId,
+            uint? epoch,
+            uint? senderIndex = null
+        )
+        {
+            GateVerdict verdict = Settle(
                 _engine.NotePlayerReconnected(playerId, epoch, out string? diagnostic),
                 diagnostic
             );
+            if (_compactGameData && !verdict.Suppress)
+            {
+                _senderIndexes.Reconnect(playerId, epoch, senderIndex, _engine);
+            }
+
+            return verdict;
         }
 
         /// <summary>Whether a v3 reconnect repeats the current incarnation.</summary>
@@ -365,13 +627,23 @@ namespace SignalFish.Client.V3
             return verdict;
         }
 
-        /// <summary>Feeds a delivery report's gaps and counters.</summary>
+        /// <summary>
+        /// Feeds a delivery report's gaps and counters. A gap can cover a
+        /// departed incarnation's tail, so a compact connection sweeps the
+        /// sender-index table after it.
+        /// </summary>
         internal GateVerdict RecordReport(in DeliveryReportMessage report)
         {
-            return Settle(
+            GateVerdict verdict = Settle(
                 _engine.RecordReport(report.Gaps, report.PerClass, out string? diagnostic),
                 diagnostic
             );
+            if (_compactGameData && !verdict.Suppress)
+            {
+                _senderIndexes.Sweep(_engine);
+            }
+
+            return verdict;
         }
 
         /// <summary>Feeds one relay-stats interval.</summary>
@@ -497,6 +769,38 @@ namespace SignalFish.Client.V3
             _negotiatedFormat = resolved;
             refusal = null;
             return true;
+        }
+
+        /// <summary>Checks a compact snapshot's sender indexes; null means valid (or not compact).</summary>
+        private string? ValidateSnapshotIndexes(string source, IReadOnlyList<PlayerInfo>? players)
+        {
+            return _compactGameData ? SenderIndexTable.ValidateSnapshot(source, players) : null;
+        }
+
+        /// <summary>
+        /// Replaces the sender-index table with a snapshot the engine
+        /// accepted. A snapshot the engine refused (an Observe verdict
+        /// that still proceeds) clears it instead: the table follows the
+        /// accountability baseline.
+        /// </summary>
+        private void ApplySnapshotIndexes(
+            IReadOnlyList<PlayerInfo>? players,
+            in GateVerdict verdict
+        )
+        {
+            if (!_compactGameData)
+            {
+                return;
+            }
+
+            if (verdict.Diagnostic == null)
+            {
+                _senderIndexes.Replace(players);
+            }
+            else
+            {
+                _senderIndexes.Clear();
+            }
         }
 
         /// <summary>A refusal through the configured policy.</summary>

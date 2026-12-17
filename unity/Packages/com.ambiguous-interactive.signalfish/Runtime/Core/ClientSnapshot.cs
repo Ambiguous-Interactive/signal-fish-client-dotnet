@@ -60,6 +60,14 @@ namespace SignalFish.Client.Core
         /// </summary>
         public bool Quarantined { get; }
 
+        /// <summary>
+        /// True when this connection negotiated compact game-data frames
+        /// (<c>compact_game_data</c> requested and echoed on v3): binary
+        /// sends can then use the latest and volatile classes. Cleared at
+        /// the end of the connection.
+        /// </summary>
+        public bool CompactGameData { get; }
+
         /// <summary>Initializes a new snapshot.</summary>
         public ClientSnapshot(
             bool connected,
@@ -74,6 +82,36 @@ namespace SignalFish.Client.Core
             uint? negotiatedProtocolVersion = null,
             bool quarantined = false
         )
+            : this(
+                connected,
+                transportReady,
+                authenticated,
+                role,
+                playerId,
+                roomId,
+                roomCode,
+                reconnectionToken,
+                isAuthority,
+                negotiatedProtocolVersion,
+                quarantined,
+                compactGameData: false
+            ) { }
+
+        /// <summary>Initializes a new snapshot with the compact game-data flag.</summary>
+        public ClientSnapshot(
+            bool connected,
+            bool transportReady,
+            bool authenticated,
+            RoomRole? role,
+            Guid? playerId,
+            Guid? roomId,
+            string? roomCode,
+            string? reconnectionToken,
+            bool isAuthority,
+            uint? negotiatedProtocolVersion,
+            bool quarantined,
+            bool compactGameData
+        )
         {
             Connected = connected;
             TransportReady = transportReady;
@@ -86,6 +124,7 @@ namespace SignalFish.Client.Core
             IsAuthority = isAuthority;
             NegotiatedProtocolVersion = negotiatedProtocolVersion;
             Quarantined = quarantined;
+            CompactGameData = compactGameData;
         }
 
         public static bool operator ==(ClientSnapshot left, ClientSnapshot right)
@@ -114,7 +153,8 @@ namespace SignalFish.Client.Core
                 )
                 && IsAuthority == other.IsAuthority
                 && NegotiatedProtocolVersion == other.NegotiatedProtocolVersion
-                && Quarantined == other.Quarantined;
+                && Quarantined == other.Quarantined
+                && CompactGameData == other.CompactGameData;
         }
 
         public override bool Equals(object obj)
@@ -139,6 +179,7 @@ namespace SignalFish.Client.Core
                 hash = (hash * 31) + IsAuthority.GetHashCode();
                 hash = (hash * 31) + NegotiatedProtocolVersion.GetHashCode();
                 hash = (hash * 31) + Quarantined.GetHashCode();
+                hash = (hash * 31) + CompactGameData.GetHashCode();
                 return hash;
             }
         }
@@ -179,11 +220,21 @@ namespace SignalFish.Client.Core
                 + ", "
                 + nameof(Quarantined)
                 + "="
-                + Quarantined;
+                + Quarantined
+                + ", "
+                + nameof(CompactGameData)
+                + "="
+                + CompactGameData;
         }
 
-        internal ClientSnapshot WithQuarantined()
+        /// <summary>Overlays the delivery gate's per-connection state onto a machine snapshot.</summary>
+        internal ClientSnapshot WithDeliveryState(bool quarantined, bool compactGameData)
         {
+            if (quarantined == Quarantined && compactGameData == CompactGameData)
+            {
+                return this;
+            }
+
             return new ClientSnapshot(
                 Connected,
                 TransportReady,
@@ -195,7 +246,8 @@ namespace SignalFish.Client.Core
                 ReconnectionToken,
                 IsAuthority,
                 NegotiatedProtocolVersion,
-                quarantined: true
+                quarantined,
+                compactGameData
             );
         }
     }

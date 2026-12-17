@@ -160,6 +160,12 @@ namespace SignalFish.Client.Polling
                 return;
             }
 
+            if (gate.IsCompactGameDataNegotiated)
+            {
+                TranslateCompactGameData(frame, gate, ref translated);
+                return;
+            }
+
             if (
                 !BinaryGameDataFrame.TryDecode(
                     frame.Payload,
@@ -226,6 +232,147 @@ namespace SignalFish.Client.Polling
 
             translated.HasEvent = true;
             translated.Event = PollEvent.FromGameData(gameData, frame.Payload);
+        }
+
+        /// <summary>
+        /// Translates one compact frame (a connection that negotiated
+        /// <c>compact_game_data</c>): the framing decode (failure → bounded
+        /// <see cref="PollEventKind.DecodeFailed"/>); the shape — an
+        /// addressed frame, or an <c>enc</c> that is neither JSON nor the
+        /// negotiated binary format, is a violation whose payload never
+        /// surfaces; the <c>sender_index</c> → player resolution (an
+        /// unknown or retired index is the same kind of violation); a JSON
+        /// payload must be one JSON value; then the same game-data gate as
+        /// the other lanes, with the frame's class and key.
+        /// </summary>
+        private static void TranslateCompactGameData(
+            in TransportFrame frame,
+            DeliveryGate gate,
+            ref FrameTranslation translated
+        )
+        {
+            if (
+                !CompactGameDataFrame.TryDecodeServer(
+                    frame.Payload,
+                    out CompactGameDataFrame compact,
+                    out CompactFrameRefusal refusal
+                )
+            )
+            {
+                translated.HasEvent = true;
+                translated.Event = PollEvent.FromDecodeFailed(
+                    refusal.ToDecodeError(),
+                    refusal.Offset,
+                    frame.Payload
+                );
+                return;
+            }
+
+            if (compact.Kind == CompactFrameKind.Addressed)
+            {
+                ApplyVerdict(
+                    default(MessageKind),
+                    frame.Payload,
+                    gate.RefuseCompactRepresentation(
+                        "an addressed frame, but addressed_binary_game_data was not negotiated"
+                    ),
+                    ref translated
+                );
+                return;
+            }
+
+            bool json = compact.Encoding == GameDataFormatToken.Json;
+            if (!json && compact.Encoding != gate.NegotiatedEncoding)
+            {
+                ApplyVerdict(
+                    default(MessageKind),
+                    frame.Payload,
+                    gate.RefuseCompactRepresentation(
+                        "enc "
+                            + BinaryGameDataFrame.WireToken(compact.Encoding)
+                            + ", which is neither json nor the negotiated "
+                            + BinaryGameDataFrame.WireToken(gate.NegotiatedEncoding)
+                            + " encoding"
+                    ),
+                    ref translated
+                );
+                return;
+            }
+
+            if (
+                !gate.TryResolveSender(
+                    compact.Index,
+                    out Guid sender,
+                    out uint? epoch,
+                    out GateVerdict unresolved
+                )
+            )
+            {
+                ApplyVerdict(default(MessageKind), frame.Payload, unresolved, ref translated);
+                return;
+            }
+
+            if (
+                json
+                && !IsJsonValue(compact.Payload.Span, out DecodeError jsonError, out int jsonOffset)
+            )
+            {
+                translated.HasEvent = true;
+                translated.Event = PollEvent.FromDecodeFailed(
+                    jsonError,
+                    frame.Payload.Length - compact.Payload.Length + jsonOffset,
+                    frame.Payload
+                );
+                return;
+            }
+
+            IncomingGameData gameData = new IncomingGameData(
+                sender,
+                compact.Payload,
+                compact.Class,
+                classPresent: compact.Class != GameDataClass.Reliable,
+                compact.Key,
+                keyPresent: compact.Class == GameDataClass.Latest,
+                compact.Sequence,
+                epoch
+            );
+            GateVerdict verdict = gate.RecordGameData(gameData, out _);
+            gate.AfterCompactFrame(compact.Index);
+            if (ApplyVerdict(default(MessageKind), frame.Payload, verdict, ref translated))
+            {
+                return;
+            }
+
+            translated.HasEvent = true;
+            translated.Event = PollEvent.FromGameData(gameData, frame.Payload);
+        }
+
+        /// <summary>
+        /// Whether a compact <c>enc=json</c> payload is one complete JSON
+        /// value (surrounding whitespace allowed), checked without
+        /// allocating; on failure, the reason and the offset inside the
+        /// payload.
+        /// </summary>
+        private static bool IsJsonValue(
+            ReadOnlySpan<byte> payload,
+            out DecodeError error,
+            out int offset
+        )
+        {
+            JsonScanner scanner = new JsonScanner(payload);
+            scanner.SkipWhitespace();
+            error = scanner.ScanValueRaw(1, EnvelopeWriter.MaxVerbatimPayloadDepth, out _);
+            if (error == default(DecodeError))
+            {
+                scanner.SkipWhitespace();
+                if (!scanner.IsEof)
+                {
+                    error = DecodeError.TrailingContent;
+                }
+            }
+
+            offset = scanner.Position;
+            return error == default(DecodeError);
         }
 
         private static void TranslateMessage(
@@ -386,6 +533,7 @@ namespace SignalFish.Client.Polling
                     return gate.OnProtocolInfo(
                         protocolInfo.ProtocolVersion,
                         protocolInfo.GameDataFormats,
+                        protocolInfo.Capabilities,
                         out refusal
                     );
                 case SessionEventKind.RoomJoined:
@@ -407,7 +555,10 @@ namespace SignalFish.Client.Polling
                         return false;
                     }
 
-                    verdict = gate.RebaselineSnapshot(spectatorJoined.Snapshot.CurrentPlayers);
+                    verdict = gate.RebaselineSnapshot(
+                        spectatorJoined.Snapshot.CurrentPlayers,
+                        "SpectatorJoined"
+                    );
                     return true;
                 case SessionEventKind.Reconnected:
                     if (
@@ -710,6 +861,17 @@ namespace SignalFish.Client.Polling
                         );
                     }
 
+                    verdict = gate.ValidateReconnectIndex(
+                        playerReconnected.PlayerId,
+                        playerReconnected.Epoch,
+                        playerReconnected.SenderIndex,
+                        playerReconnected.Player
+                    );
+                    if (verdict.Diagnostic != null)
+                    {
+                        return null;
+                    }
+
                     if (
                         gate.IsRetiredReconnect(playerReconnected.PlayerId, playerReconnected.Epoch)
                     )
@@ -735,7 +897,8 @@ namespace SignalFish.Client.Polling
 
                     verdict = gate.NotePlayerReconnected(
                         playerReconnected.PlayerId,
-                        playerReconnected.Epoch
+                        playerReconnected.Epoch,
+                        playerReconnected.SenderIndex
                     );
                     if (verdict.Suppress)
                     {

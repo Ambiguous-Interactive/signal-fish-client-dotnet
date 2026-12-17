@@ -16,7 +16,14 @@ it (all names from `SignalFish.Client.Protocol.MessageKind`):
   (`from_player` as the 16 RFC-4122 UUID bytes, `encoding`, opaque
   `payload`, plus the server-stamped `seq`/`epoch`). Binary game data is
   always reliable and shares the sender's per-room sequence stream with
-  their JSON frames (`BinaryGameDataFrame`).
+  their JSON frames (`BinaryGameDataFrame`) unless compact game data is
+  negotiated.
+- **Compact game data** — the optional `compact_game_data` capability
+  (requested in `requested_capabilities`, applied when `ProtocolInfo`
+  echoes it): game data in both directions rides compact binary frames
+  with a one-byte header and varint fields, and binary sends gain the
+  latest and volatile classes. See
+  [Delivery](delivery.md#compact-game-data).
 - **Classified delivery** — the `class`/`key` metadata on JSON
   `GameData` (`reliable`/`latest`/`volatile`) with per-class delivery
   accounting: `DeliveryReport`, `RelayStats`, and the `GoingAway` drain
@@ -85,7 +92,7 @@ AdmissionError.ProtocolUnsupported`:
 | Send | Refused on v2 because |
 |------|-----------------------|
 | `SendGameData` with `GameDataClass.Latest` or `GameDataClass.Volatile` | Classified delivery is v3-only. |
-| `SendBinaryGameData` | The raw binary lane is v3-only (and additionally requires a non-JSON negotiated encoding — `AdmissionError.BinaryFormatNotNegotiated`). |
+| `SendBinaryGameData` | The raw binary lane is v3-only (and additionally requires a non-JSON negotiated encoding — `AdmissionError.BinaryFormatNotNegotiated` — and, for the latest and volatile classes, compact game data — `AdmissionError.CompactGameDataNotNegotiated`). |
 | `SendSignal` | Mesh signaling is v3-only (plus the session-plan gates). |
 | `SendTransportStatus` | Mesh signaling is v3-only. |
 
