@@ -4,3 +4,6 @@ using System.Runtime.CompilerServices;
 // state machine freezes the public decode surface.
 [assembly: InternalsVisibleTo("SignalFish.Client.Tests")]
 [assembly: InternalsVisibleTo("SignalFish.Client.FuzzTests")]
+
+// The Unity WebGL transport (its own assembly) implements IOutboundFrameCap.
+[assembly: InternalsVisibleTo("SignalFish.Client.WebGL")]

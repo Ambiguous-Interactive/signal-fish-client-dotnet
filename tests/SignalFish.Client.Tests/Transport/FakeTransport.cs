@@ -13,7 +13,7 @@ namespace SignalFish.Client.Tests.Transport
     /// <see cref="Abort"/> injects an abrupt (abnormal) close while a receive
     /// is pending. No sockets anywhere.
     /// </summary>
-    internal sealed class FakeTransport : ITransport
+    internal sealed class FakeTransport : ITransport, IOutboundFrameCap
     {
         /// <summary>A wire wait parked until its send count is recorded.</summary>
         private sealed class SendWaiter

@@ -219,10 +219,7 @@ namespace SignalFish.Client.Async
             _events = new BoundedQueue<PollEvent>(_options.EventCapacity);
             _commands = new BoundedQueue<QueuedFrame>(_options.CommandCapacity);
             _deliveryGate = new DeliveryGate(_options.ViolationPolicy);
-            if (transport is WebSocketTransport webSocket)
-            {
-                _deliveryGate.SetClientFrameCap(webSocket.OutboundCapBytes);
-            }
+            _deliveryGate.SetClientFrameCap(transport);
         }
 
         /// <summary>

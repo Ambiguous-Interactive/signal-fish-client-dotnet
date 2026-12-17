@@ -5,6 +5,7 @@ namespace SignalFish.Client.V3
     using System.Globalization;
     using SignalFish.Client.Core;
     using SignalFish.Client.Protocol;
+    using SignalFish.Client.Transport;
 
     /// <summary>
     /// One inbound frame's delivery-gate outcome. <c>default</c> means
@@ -715,6 +716,18 @@ namespace SignalFish.Client.V3
         internal void SetClientFrameCap(int cap)
         {
             _clientFrameCap = cap;
+        }
+
+        /// <summary>
+        /// Sets the client's own outbound frame cap from the transport
+        /// that carries the connection: its cap when it names one, else
+        /// no cap. A client calls it for each transport it installs.
+        /// </summary>
+        internal void SetClientFrameCap(ITransport transport)
+        {
+            SetClientFrameCap(
+                transport is IOutboundFrameCap capped ? capped.OutboundCapBytes : int.MaxValue
+            );
         }
 
         /// <summary>

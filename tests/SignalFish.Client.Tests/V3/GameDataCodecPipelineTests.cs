@@ -1272,9 +1272,9 @@ namespace SignalFish.Client.Tests.V3
         public async Task PollingClientKeepsANearLimitIncompressibleSendWithinTheFrameCap()
         {
             (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
-                new PollingClientOptions()
+                new PollingClientOptions(),
+                outboundCap: WebSocketTransport.DefaultOutboundCapBytes
             );
-            transport.OutboundCapBytes = WebSocketTransport.DefaultOutboundCapBytes;
             Assert.That(client.SendBinaryGameData(Repetitive(100)).Accepted, Is.True);
             Assert.That(Header(transport.SentBinary[0]), Is.EqualTo("8430"));
 
@@ -1305,6 +1305,45 @@ namespace SignalFish.Client.Tests.V3
                 Is.EqualTo("8430"),
                 "the stream resets after a reliable send that skipped it"
             );
+        }
+
+        [Test]
+        public async Task PollingClientKeepsASendWithinASmallerTransportCap()
+        {
+            /*
+                The client reads the cap from the transport. A 16 KiB cap
+                gives a codec body limit of 16,165 bytes; the portable frame
+                bound alone gives 65,123.
+            */
+            const int Cap = 16 * 1024;
+            (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
+                new PollingClientOptions(),
+                outboundCap: Cap
+            );
+            Assert.That(client.SendBinaryGameData(Repetitive(100)).Accepted, Is.True);
+            Assert.That(Header(transport.SentBinary[0]), Is.EqualTo("8430"));
+
+            // Without codecs, this payload fits the cap exactly; a stream body would not.
+            byte[] payload = Noise(Cap - 1);
+            Assert.That(client.SendBinaryGameData(payload).Accepted, Is.True);
+            for (int poll = 0; poll < 3; poll++)
+            {
+                client.Poll();
+                foreach (PollEvent pollEvent in Drain(client))
+                {
+                    Assert.That(
+                        pollEvent.Kind,
+                        Is.Not.EqualTo(PollEventKind.Disconnected),
+                        pollEvent.Diagnostic
+                    );
+                }
+            }
+
+            Assert.That(transport.IsConnected, Is.True);
+            Assert.That(transport.SentBinary, Has.Count.EqualTo(2));
+            Assert.That(transport.SentBinary[1], Has.Length.EqualTo(Cap));
+            Assert.That(Header(transport.SentBinary[1]), Is.EqualTo("04"));
+            Assert.That(transport.SentBinary[1].AsSpan(1).SequenceEqual(payload), Is.True);
         }
 
         [Test]
@@ -1607,10 +1646,11 @@ namespace SignalFish.Client.Tests.V3
         private static async Task<(SignalFishPollingClient, FakeTransport)> CodecPollingAsync(
             PollingClientOptions options,
             bool echoCodecs = true,
-            VirtualClock? clock = null
+            VirtualClock? clock = null,
+            int outboundCap = int.MaxValue
         )
         {
-            FakeTransport transport = new FakeTransport();
+            FakeTransport transport = new FakeTransport { OutboundCapBytes = outboundCap };
             SignalFishPollingClient client = new SignalFishPollingClient(
                 transport,
                 clock ?? new VirtualClock(),

@@ -94,10 +94,7 @@ namespace SignalFish.Client.Polling
             _events = new EventRingBuffer(_options.EventCapacity, _options.EventCapacity - 2);
             _sendBuffer = new FrameBufferWriter();
             _deliveryGate = new DeliveryGate(_options.ViolationPolicy);
-            if (transport is WebSocketTransport webSocket)
-            {
-                _deliveryGate.SetClientFrameCap(webSocket.OutboundCapBytes);
-            }
+            _deliveryGate.SetClientFrameCap(transport);
         }
 
         /// <summary>
