@@ -20,7 +20,8 @@ namespace SignalFish.Client.Tests.V3
     {
         private const int Own = 1;
         private const int Cap = 4096;
-        private const int BodyLimit = 65536 - ((65536 / 256) + 128);
+        private const int BodyCap = 65534 - 28;
+        private const int BodyLimit = BodyCap - ((BodyCap / 256) + 128);
         private static readonly string[] CompactAndCodecs =
         {
             "compact_game_data",
@@ -234,10 +235,33 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void TheCodecBodyCapIsTheSmallestBound()
+        {
+            // The values of the Rust SDK's the_codec_body_cap_is_the_smallest_bound.
+            Assert.That(GameDataCodecs.CodecBodyCap(65_536, int.MaxValue), Is.EqualTo(65_506));
+            Assert.That(
+                GameDataCodecs.CodecBodyCap(1 << 20, int.MaxValue),
+                Is.EqualTo(65_506),
+                "a raised server cap does not raise it"
+            );
+            Assert.That(GameDataCodecs.CodecBodyCap(1 << 20, 8 << 20), Is.EqualTo(65_506));
+            Assert.That(GameDataCodecs.CodecBodyCap(2048, int.MaxValue), Is.EqualTo(2048));
+            Assert.That(GameDataCodecs.CodecBodyCap(65_536, 4096), Is.EqualTo(4096 - 28));
+            Assert.That(GameDataCodecs.CodecBodyCap(65_536, 16), Is.Zero);
+            Assert.That(
+                GameDataCodecs.CodecBodyLimit(GameDataCodecs.CodecBodyCap(65_536, int.MaxValue)),
+                Is.EqualTo(65_123)
+            );
+        }
+
+        [Test]
         public void TheStreamCarriesAPayloadUpToTheCodecBodyLimit()
         {
-            Assert.That(GameDataCodecs.CodecBodyLimit(65536), Is.EqualTo(BodyLimit));
-            Assert.That(BodyLimit, Is.EqualTo(65152));
+            Assert.That(
+                GameDataCodecs.CodecBodyLimit(GameDataCodecs.CodecBodyCap(65536, int.MaxValue)),
+                Is.EqualTo(BodyLimit)
+            );
+            Assert.That(BodyLimit, Is.EqualTo(65_123));
             Assert.That(GameDataCodecs.CodecBodyLimit(100), Is.Zero);
             using GameDataCodecs codecs = Room(
                 new[] { Player(2, 1, Ids(0, 1)) },
@@ -251,7 +275,10 @@ namespace SignalFish.Client.Tests.V3
                 Is.True
             );
             Assert.That(section, Is.EqualTo(Stream(1)));
-            Assert.That(FrameLength(atLimit, section, body), Is.LessThanOrEqualTo(65536));
+            Assert.That(
+                FrameLength(atLimit, section, body),
+                Is.LessThanOrEqualTo(GameDataCodecs.PortableMaxFrame)
+            );
             Assert.That(codecs.StreamNeedsReset, Is.False);
 
             // Above it, the payload does not use the stream; the next stream frame resets.

@@ -272,6 +272,25 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal const int DefaultServerPayloadCap = 64 * 1024;
 
+        /// <summary>
+        /// The most bytes that a compact broadcast frame adds to its codec
+        /// body: the header byte, a <c>latest</c> key varint (at most 5
+        /// bytes), the codec byte, a reset basis varint (at most 5 bytes),
+        /// and a 16-byte compact tag. This is the Rust SDK's
+        /// <c>MAX_COMPACT_FRAME_OVERHEAD</c>.
+        /// </summary>
+        internal const int MaxCompactFrameOverhead = 28;
+
+        /// <summary>
+        /// The largest frame that every SDK's transports send: Godot's
+        /// <c>WebSocketPeer</c> keeps a 65,535-byte outbound buffer. The
+        /// Rust SDK keeps a stream body or a batch within this bound
+        /// whatever cap the server advertises (<c>PORTABLE_MAX_FRAME</c>);
+        /// this SDK applies the same bound, so a payload takes the same
+        /// codec path in every SDK.
+        /// </summary>
+        internal const int PortableMaxFrame = 65_534;
+
         /// <summary>Gets a value indicating whether this connection negotiated <c>game_data_codecs</c>.</summary>
         internal bool IsNegotiated => !_accepted.IsEmpty;
 
@@ -524,16 +543,30 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// The largest codec body of one frame: the server's payload cap
+        /// (<paramref name="serverCap"/>), and the frame bound less
+        /// <see cref="MaxCompactFrameOverhead"/>. The frame bound is
+        /// <see cref="PortableMaxFrame"/>, or the client's outbound frame
+        /// cap (<paramref name="frameCap"/>) when that is smaller. This is
+        /// the Rust SDK's <c>codec_body_cap</c>.
+        /// </summary>
+        internal static int CodecBodyCap(int serverCap, int frameCap)
+        {
+            int frame = Math.Min(frameCap, PortableMaxFrame);
+            return Math.Min(serverCap, Math.Max(0, frame - MaxCompactFrameOverhead));
+        }
+
+        /// <summary>
         /// The largest payload whose codec body stays within
-        /// <paramref name="serverCap"/>, the server's payload cap.
+        /// <paramref name="serverCap"/>, a codec body cap (see
+        /// <see cref="CodecBodyCap"/>).
         /// </summary>
         /// <remarks>
         /// A codec body of <c>n</c> input bytes is at most about
         /// <c>n + n/256 + 64</c> bytes (the zstd compress bound), plus a
         /// length varint, or a stream frame header after a reset. The
-        /// margin of <c>cap/256 + 128</c> bytes covers both, and the
-        /// compact frame header too. This is the batch body limit of the
-        /// Rust SDK (<c>batch_body_limit</c>).
+        /// margin of <c>cap/256 + 128</c> bytes covers both. This is the
+        /// batch body limit of the Rust SDK (<c>batch_body_limit</c>).
         /// </remarks>
         internal static int CodecBodyLimit(int serverCap)
         {

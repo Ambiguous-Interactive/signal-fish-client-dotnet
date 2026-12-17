@@ -64,8 +64,10 @@ changes (CI, tests, tooling, docs) are not listed.
   lifecycle violation, and a broken stream recovers through
   `GameDataCodecResync`. `SendBinaryGameData` compresses when every
   other room member can decode the codec; a payload above the codec body
-  limit (from `ProtocolInfo.GameDataLimits`, else 64 KiB) does not use
-  the stream, so a codec never pushes a frame past the cap. `PlayerInfo` gains
+  limit (from `ProtocolInfo.GameDataLimits`, else 64 KiB, and a
+  65,534-byte frame; 65,123 bytes by default, as in the Rust SDK) does
+  not use the stream, so a codec never pushes a frame past the cap.
+  `PlayerInfo` gains
   `GameDataCodecs` and `GameDataFormat`; `SpectatorInfo` gains
   `SenderIndex`, `GameDataCodecs`, and `GameDataFormat`. See the
   Delivery guide. (#174)

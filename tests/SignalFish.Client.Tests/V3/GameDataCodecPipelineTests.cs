@@ -188,7 +188,7 @@ namespace SignalFish.Client.Tests.V3
         public void TheStreamBodyLimitFollowsTheServerAndClientCaps()
         {
             using DeliveryGate gate = RequestingGate();
-            Assert.That(gate.CodecBodyLimit, Is.EqualTo(65152), "64 KiB without a server cap");
+            Assert.That(gate.CodecBodyLimit, Is.EqualTo(65_123), "64 KiB without a server cap");
             GameDataLimit[] limits =
             {
                 new GameDataLimit("json", 1024),
@@ -209,13 +209,36 @@ namespace SignalFish.Client.Tests.V3
             );
             Assert.That(gate.CodecBodyLimit, Is.EqualTo(2048 - (8 + 128)), "the format's entry");
             gate.SetClientFrameCap(1000);
-            Assert.That(gate.CodecBodyLimit, Is.EqualTo(1000 - (3 + 128)), "the smaller cap");
+            Assert.That(
+                gate.CodecBodyLimit,
+                Is.EqualTo(972 - (3 + 128)),
+                "the smaller cap, less the frame overhead"
+            );
             gate.SetClientFrameCap(int.MaxValue);
             gate.ObserveTerminal();
             Assert.That(
                 gate.CodecBodyLimit,
-                Is.EqualTo(65152),
+                Is.EqualTo(65_123),
                 "the connection's cap ends with it"
+            );
+            using DeliveryGate raised = RequestingGate();
+            Assert.That(
+                raised.OnProtocolInfo(
+                    3,
+                    CanonicalFormats,
+                    CodecEcho,
+                    GameDataCodecSet.All,
+                    65536,
+                    new[] { new GameDataLimit("message_pack", 1 << 20) },
+                    out refusal
+                ),
+                Is.True,
+                refusal
+            );
+            Assert.That(
+                raised.CodecBodyLimit,
+                Is.EqualTo(65_123),
+                "a raised server cap does not pass the 65,534-byte frame bound"
             );
         }
 

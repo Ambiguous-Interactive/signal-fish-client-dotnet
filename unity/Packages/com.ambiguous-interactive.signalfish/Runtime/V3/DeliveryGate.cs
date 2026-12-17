@@ -106,12 +106,14 @@ namespace SignalFish.Client.V3
         /// Gets the largest payload that may use the <c>zstd_stream</c>
         /// codec (see <see cref="GameDataCodecs.CodecBodyLimit"/>): from
         /// the server's payload cap for the format
-        /// (<c>ProtocolInfo.game_data_limits</c>, else 64 KiB), or the
-        /// client's own outbound frame cap when that is smaller.
+        /// (<c>ProtocolInfo.game_data_limits</c>, else 64 KiB), and the
+        /// frame bound (see <see cref="GameDataCodecs.CodecBodyCap"/>):
+        /// 65,534 bytes, or the client's own outbound frame cap when that
+        /// is smaller.
         /// </summary>
         internal int CodecBodyLimit =>
             GameDataCodecs.CodecBodyLimit(
-                Math.Min(
+                GameDataCodecs.CodecBodyCap(
                     _serverPayloadCap ?? GameDataCodecs.DefaultServerPayloadCap,
                     _clientFrameCap
                 )
