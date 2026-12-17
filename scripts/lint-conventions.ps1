@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     Consolidates the six convention lints that used to be six separate CI
-    steps into one step: zero-dependencies, no-linq, no-this-qualification,
+    steps into one step: the dependency allowlist (zero-dependencies),
+    no-linq, no-this-qualification,
     comment-form, test-names, and member-order. Each linter is invoked
     in-process with `&` (its `exit` sets $LASTEXITCODE and returns control),
     so the step costs one pwsh startup instead of six and its wall time

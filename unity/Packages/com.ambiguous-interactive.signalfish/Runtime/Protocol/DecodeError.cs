@@ -60,11 +60,21 @@ namespace SignalFish.Client.Protocol
 
         /// <summary>
         /// The compact frame header names a reserved kind, class <c>11</c>,
-        /// a non-reliable addressed frame, or sets the reserved X bit.
+        /// or a non-reliable addressed frame.
         /// </summary>
         RefusedHeader = 15,
 
         /// <summary>A compact frame varint is not in its shortest form or is out of range.</summary>
         InvalidVarint = 16,
+
+        /// <summary>
+        /// A game-data codec body did not decode: a <c>zstd</c> or
+        /// <c>zstd_stream</c> body that is corrupt, above the decode cap,
+        /// or out of its stream, or a batch that does not split. The offset
+        /// is the body's first byte. A failed <c>zstd_stream</c> body also
+        /// starts a stream recovery: the client asks the sender for a new
+        /// reset and drops that sender's stream frames until it arrives.
+        /// </summary>
+        CodecBody = 17,
     }
 }

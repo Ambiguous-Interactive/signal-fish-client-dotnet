@@ -149,5 +149,19 @@ namespace SignalFish.Client.Protocol
 
         /// <summary><c>RelayStats</c> (S→C, v3): per-interval relay accounting for this connection.</summary>
         RelayStats,
+
+        /// <summary>
+        /// <c>GameDataCodecResync</c> (C→S, v3 <c>game_data_codecs</c>):
+        /// asks one sender for a new <c>zstd_stream</c> reset. The SDK sends
+        /// it on its own during a stream recovery.
+        /// </summary>
+        GameDataCodecResync,
+
+        /// <summary>
+        /// <c>GameDataCodecResyncRequested</c> (S→C, v3
+        /// <c>game_data_codecs</c>): a member asks this client for a new
+        /// <c>zstd_stream</c> reset. The SDK handles it on its own.
+        /// </summary>
+        GameDataCodecResyncRequested,
     }
 }

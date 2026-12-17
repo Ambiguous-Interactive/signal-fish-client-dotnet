@@ -13,14 +13,14 @@ namespace SignalFish.Client.Core
     /// </summary>
     public readonly struct CommandSend : IEquatable<CommandSend>
     {
+        /// <summary>Gets the accepted verdict.</summary>
+        public static CommandSend Admitted => default;
+
         /// <summary>Gets whether the command was admitted and queued.</summary>
         public bool Accepted => _refusal == default(AdmissionError);
 
         /// <summary>Gets why the command was refused; meaningful only when <see cref="Accepted"/> is false.</summary>
         public AdmissionError Refusal => _refusal;
-
-        /// <summary>Gets the accepted verdict.</summary>
-        public static CommandSend Admitted => default;
 
         private readonly AdmissionError _refusal;
 

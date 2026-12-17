@@ -20,7 +20,7 @@ namespace SignalFish.Client.Transport
     /// close handshake with code 1000). Receive throughput is bounded by the
     /// poll cadence — ample for signaling, not a relay throughput story.
     /// </summary>
-    public sealed class SignalFishWebGLTransport : ITransport
+    public sealed class SignalFishWebGLTransport : ITransport, IOutboundFrameCap
     {
         /// <summary>Server inbound limit default: <c>max_message_size</c> = 64 KiB. Client sends must stay under it.</summary>
         public const int DefaultOutboundCapBytes = 64 * 1024;
@@ -55,6 +55,9 @@ namespace SignalFish.Client.Transport
         private const int PollTooBig = -2;
         private const int PollKindText = 0;
         private const int PollKindBinary = 1;
+
+        /// <inheritdoc />
+        int IOutboundFrameCap.OutboundCapBytes => _outboundCapBytes;
 
         private readonly int _outboundCapBytes;
         private readonly int _maxReceiveBytes;

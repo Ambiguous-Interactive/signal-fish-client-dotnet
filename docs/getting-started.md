@@ -10,9 +10,10 @@ start](https://ambiguous-interactive.github.io/signal-fish-server/quickstart/).
 Its development setup accepts a test app ID; the app ID is a public
 application label, not a secret.
 
-The library targets `netstandard2.1` and has zero NuGet dependencies, so the
-same package runs on .NET 8+, .NET 10, and Unity 2021.2+ (Mono and IL2CPP —
-see [Unity](unity.md)).
+The library targets `netstandard2.1` and has one NuGet dependency, the
+managed zstd port `ZstdSharp.Port` (for game-data codecs), so the same
+package runs on .NET 8+, .NET 10, and Unity 2021.2+ (Mono and IL2CPP — see
+[Unity](unity.md), where the package bundles the zstd DLL).
 
 ## Install the SDK
 

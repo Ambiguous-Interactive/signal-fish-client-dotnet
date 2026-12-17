@@ -1376,6 +1376,20 @@ namespace SignalFish.Client.V3
             return _senders.ContainsKey(playerId);
         }
 
+        /// <summary>
+        /// Whether a v3 game-data stamp repeats one this connection already
+        /// accepted from the sender (an older epoch, or a <c>seq</c> at or
+        /// below the cursor). A replayed <c>zstd_stream</c> frame never
+        /// reaches its decoder: it would corrupt the stream or start a
+        /// recovery, and the stamp check reports it anyway.
+        /// </summary>
+        internal bool IsReplayedGameData(Guid fromPlayer, uint epoch, ulong seq)
+        {
+            return _protocolV3
+                && _senders.TryGetValue(fromPlayer, out SenderProgress progress)
+                && (epoch < progress.Epoch || (epoch == progress.Epoch && seq <= progress.LastSeq));
+        }
+
         private bool NoteEpoch(
             Guid playerId,
             uint? epoch,

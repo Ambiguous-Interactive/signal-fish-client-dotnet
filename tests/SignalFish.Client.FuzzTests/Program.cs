@@ -128,6 +128,17 @@ namespace SignalFish.Client.FuzzTests
         /// </summary>
         private const string SeedRefusedMessage = "Writer refused a valid JSON seed payload.";
 
+        /// <summary>The decoded-size cap the codec-body checks run under (small, so the cap path is reachable).</summary>
+        private const int CodecBodyCap = 64 * 1024;
+
+        /// <summary>The payload of <see cref="StreamPrimer"/>.</summary>
+        private static readonly byte[] StreamPrimerPayload = System.Text.Encoding.ASCII.GetBytes(
+            "{\"tick\":1,\"x\":0.5,\"y\":-3.0,\"tick\":1,\"x\":0.5,\"y\":-3.0}"
+        );
+
+        /// <summary>A valid <c>zstd_stream</c> reset body: a fuzzed continuation runs after it.</summary>
+        private static readonly byte[] StreamPrimer = EncodeStreamPrimer();
+
         private static int Main(string[] args)
         {
             if (args.Length == 0 && !RunningUnderLibFuzzer())
@@ -327,7 +338,9 @@ namespace SignalFish.Client.FuzzTests
         /// reason and an in-range offset that maps to a public decode
         /// error, and every accepted frame has one wire form (its
         /// encoding is the input itself), so no two inputs decode to the
-        /// same frame.
+        /// same frame. A frame with a codec section (#174) also runs its
+        /// body through the codec decoders: they never throw, a success
+        /// stays within the cap, and a failure names its kind.
         /// </summary>
         private static void FuzzCompactFrame(ReadOnlySpan<byte> input)
         {
@@ -359,6 +372,11 @@ namespace SignalFish.Client.FuzzTests
                         "server: an accepted frame does not re-encode to its input."
                     );
                 }
+
+                if (serverFrame.HasCodec)
+                {
+                    FuzzCodecBody(serverFrame.Codec, serverFrame.Payload);
+                }
             }
 
             if (client)
@@ -375,6 +393,167 @@ namespace SignalFish.Client.FuzzTests
                     );
                 }
             }
+        }
+
+        /// <summary>
+        /// Runs one codec body through its decoder (a fresh stream decoder
+        /// for <c>zstd_stream</c>, whose state the body starts or fails to
+        /// continue) and then the batch split when the batch bit is set.
+        /// </summary>
+        private static void FuzzCodecBody(CompactCodecSection section, ReadOnlyMemory<byte> body)
+        {
+            ReadOnlyMemory<byte> payload;
+            CodecFailure failure;
+            bool decoded;
+            if (section.Codec == GameDataCodec.Zstd)
+            {
+                using ZstdBodyDecoder decoder = new ZstdBodyDecoder();
+                decoded = decoder.TryDecode(body.Span, CodecBodyCap, out payload, out failure);
+            }
+            else
+            {
+                using ZstdStreamDecoder decoder = new ZstdStreamDecoder();
+                decoded = decoder.TryDecode(
+                    body.Span,
+                    section.IsReset,
+                    CodecBodyCap,
+                    out payload,
+                    out failure
+                );
+                if (decoded != decoder.HasStream)
+                {
+                    throw new InvalidOperationException(
+                        "codec: a stream decoder's state disagrees with its result."
+                    );
+                }
+
+                if (!section.IsReset)
+                {
+                    FuzzContinuationAfterReset(body);
+                }
+            }
+
+            if (!decoded)
+            {
+                if (
+                    failure.Kind == default(CodecErrorKind)
+                    || string.IsNullOrEmpty(failure.ToString())
+                )
+                {
+                    throw new InvalidOperationException("codec: a failed body carries no reason.");
+                }
+
+                return;
+            }
+
+            if (payload.Length > CodecBodyCap)
+            {
+                throw new InvalidOperationException(
+                    $"codec: a decoded body of {payload.Length} bytes is above the cap."
+                );
+            }
+
+            if (!section.IsBatch)
+            {
+                return;
+            }
+
+            System.Collections.Generic.List<ReadOnlyMemory<byte>> messages =
+                new System.Collections.Generic.List<ReadOnlyMemory<byte>>();
+            if (GameDataBatch.TrySplit(payload, GameDataBatch.MaxMessages, messages, out failure))
+            {
+                if (messages.Count == 0 || messages.Count > GameDataBatch.MaxMessages)
+                {
+                    throw new InvalidOperationException(
+                        $"codec: a split batch holds {messages.Count} messages."
+                    );
+                }
+            }
+            else if (failure.Kind == default(CodecErrorKind) || messages.Count != 0)
+            {
+                throw new InvalidOperationException(
+                    "codec: a refused batch carries no reason or kept messages."
+                );
+            }
+        }
+
+        /// <summary>
+        /// Runs a continuation body after a known valid reset, on one
+        /// decoder: a refused continuation must block the next
+        /// continuation (no stream), and a valid reset must restore
+        /// decoding.
+        /// </summary>
+        private static void FuzzContinuationAfterReset(ReadOnlyMemory<byte> body)
+        {
+            using ZstdStreamDecoder decoder = new ZstdStreamDecoder();
+            if (!decoder.TryDecode(StreamPrimer, true, CodecBodyCap, out _, out _))
+            {
+                throw new InvalidOperationException("codec: the stream primer does not decode.");
+            }
+
+            bool decoded = decoder.TryDecode(
+                body.Span,
+                false,
+                CodecBodyCap,
+                out ReadOnlyMemory<byte> payload,
+                out CodecFailure failure
+            );
+            if (decoded != decoder.HasStream)
+            {
+                throw new InvalidOperationException(
+                    "codec: a primed stream decoder's state disagrees with its result."
+                );
+            }
+
+            if (decoded)
+            {
+                if (payload.Length > CodecBodyCap)
+                {
+                    throw new InvalidOperationException(
+                        $"codec: a continuation of {payload.Length} bytes is above the cap."
+                    );
+                }
+
+                return;
+            }
+
+            if (failure.Kind == default(CodecErrorKind))
+            {
+                throw new InvalidOperationException(
+                    "codec: a failed continuation carries no reason."
+                );
+            }
+
+            if (
+                decoder.TryDecode(ReadOnlySpan<byte>.Empty, false, CodecBodyCap, out _, out failure)
+                || failure.Kind != CodecErrorKind.NoStream
+            )
+            {
+                throw new InvalidOperationException(
+                    "codec: a continuation after a refused one did not need a reset."
+                );
+            }
+
+            if (
+                !decoder.TryDecode(StreamPrimer, true, CodecBodyCap, out payload, out _)
+                || !payload.Span.SequenceEqual(StreamPrimerPayload)
+            )
+            {
+                throw new InvalidOperationException(
+                    "codec: a valid reset did not restore decoding."
+                );
+            }
+        }
+
+        private static byte[] EncodeStreamPrimer()
+        {
+            using ZstdStreamEncoder encoder = new ZstdStreamEncoder();
+            if (!encoder.TryEncode(StreamPrimerPayload, true, out byte[] body, out _))
+            {
+                throw new InvalidOperationException("codec: the stream primer does not encode.");
+            }
+
+            return body;
         }
 
         private static void AssertBoundedRefusal(

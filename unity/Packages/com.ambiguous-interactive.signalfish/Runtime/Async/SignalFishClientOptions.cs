@@ -156,6 +156,17 @@ namespace SignalFish.Client.Async
         /// </summary>
         public string? GameDataFormat { get; }
 
+        /// <summary>
+        /// Gets a value indicating whether a handshake that requests
+        /// <c>compact_game_data</c> also requests automatic game-data
+        /// codecs (<c>game_data_codecs</c>, protocol v3; default
+        /// <see langword="true"/>). The SDK owns the token: on, it is added
+        /// to every such handshake with the codecs this SDK decodes; off,
+        /// it is removed. Codecs never ride without compact frames. Set it
+        /// with <see cref="WithGameDataCodecs"/>.
+        /// </summary>
+        public bool GameDataCodecs { get; private set; } = true;
+
         /// <summary>Initializes the options; every parameter has the documented default.</summary>
         public SignalFishClientOptions(
             int eventCapacity = DefaultEventCapacity,
@@ -287,6 +298,17 @@ namespace SignalFish.Client.Async
         }
 
         /// <summary>
+        /// Returns a copy of these options with automatic game-data codecs
+        /// on or off (see <see cref="GameDataCodecs"/>).
+        /// </summary>
+        public SignalFishClientOptions WithGameDataCodecs(bool enabled)
+        {
+            SignalFishClientOptions copy = (SignalFishClientOptions)MemberwiseClone();
+            copy.GameDataCodecs = enabled;
+            return copy;
+        }
+
+        /// <summary>
         /// Log-safe form: the connect token is redacted to presence
         /// (<c>&lt;redacted&gt;</c>/<c>&lt;none&gt;</c>), never its value.
         /// </summary>
@@ -333,7 +355,11 @@ namespace SignalFish.Client.Async
                 + ", "
                 + nameof(RequestedCapabilities)
                 + "="
-                + Describe(RequestedCapabilities);
+                + Describe(RequestedCapabilities)
+                + ", "
+                + nameof(GameDataCodecs)
+                + "="
+                + GameDataCodecs;
         }
 
         private static string Describe(IReadOnlyList<string>? tokens)

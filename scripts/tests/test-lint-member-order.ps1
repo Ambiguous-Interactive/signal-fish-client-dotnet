@@ -102,6 +102,42 @@ namespace X
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/static-last.cs')
     Assert-True ($run.ExitCode -ne 0) 'static-after-instance-field fails'
 
+    # 4b. A static property after an instance property of the same tier
+    #     fails; static before instance passes.
+    $staticPropertyLast = (Join-Path $repo 'src/static-property-last.cs') -replace '\\', '/'
+    Write-TestFile -Path $staticPropertyLast -Content @'
+namespace X
+{
+    public readonly struct StaticPropertyLast
+    {
+        public bool IsEmpty => true;
+
+        public static StaticPropertyLast Empty => default;
+    }
+}
+'@
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/static-property-last.cs')
+    Assert-True ($run.ExitCode -ne 0) 'static-after-instance-property fails'
+
+    $staticPropertyFirst = (Join-Path $repo 'src/static-property-first.cs') -replace '\\', '/'
+    Write-TestFile -Path $staticPropertyFirst -Content @'
+namespace X
+{
+    public readonly struct StaticPropertyFirst
+    {
+        public static StaticPropertyFirst Empty => default;
+
+        public bool IsEmpty => true;
+
+        internal static int Count => 0;
+
+        internal int Size => 0;
+    }
+}
+'@
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/static-property-first.cs')
+    Assert-Equal 0 $run.ExitCode 'static-before-instance-property passes'
+
     # 5. A constructor placed after methods fails.
     $lateCtor = (Join-Path $repo 'src/late-ctor.cs') -replace '\\', '/'
     Write-TestFile -Path $lateCtor -Content @'

@@ -119,5 +119,12 @@
             CopyToOutputDirectory="PreserveNewest"
             LinkBase="Corpus\"
         />
+        <!-- The game-data codec decode goldens, vendored byte-for-byte from
+             the Rust codec crate (provenance in GameDataCodecGoldenTests). -->
+        <None
+            Update="Protocol\CodecVectors\codec_goldens.json"
+            CopyToOutputDirectory="PreserveNewest"
+            Link="CodecVectors\codec_goldens.json"
+        />
     </ItemGroup>
 </Project>

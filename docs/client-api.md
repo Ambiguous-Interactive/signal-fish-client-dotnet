@@ -65,6 +65,12 @@ the options object after construction.
 Invalid values throw `ArgumentOutOfRangeException` at construction — a
 malformed token list fails fast instead of killing a reconnect round later.
 
+`WithGameDataCodecs(bool enabled)` returns a copy with game-data codecs
+on or off (`GameDataCodecs`, default `true`). When on, every v3 handshake
+that asks for compact game data, your `SendAuthenticate` and every
+automatic reconnect, also asks for codecs (see
+[Delivery](delivery.md#game-data-codecs)).
+
 ## State accessors
 
 | Member | Type | Meaning |
@@ -95,6 +101,7 @@ malformed token list fails fast instead of killing a reconnect round later.
 | `NegotiatedProtocolVersion` | `uint?` | The server's cap-down echo; `null` before `ProtocolInfo` or on a v2 negotiation. |
 | `Quarantined` | `bool` | The quarantine policy is suppressing the room's game data after a delivery violation. |
 | `CompactGameData` | `bool` | The connection negotiated compact game-data frames (see [Delivery](delivery.md#compact-game-data)). |
+| `GameDataCodecs` | `GameDataCodecSet` | The game-data codecs the server accepted; empty when none (see [Delivery](delivery.md#game-data-codecs)). |
 
 ## Lifecycle
 

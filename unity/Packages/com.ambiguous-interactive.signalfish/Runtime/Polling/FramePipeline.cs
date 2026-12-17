@@ -2,6 +2,7 @@
 namespace SignalFish.Client.Polling
 {
     using System;
+    using System.Collections.Generic;
     using SignalFish.Client.Core;
     using SignalFish.Client.Protocol;
     using SignalFish.Client.Transport;
@@ -9,11 +10,12 @@ namespace SignalFish.Client.Polling
 
     /// <summary>
     /// One inbound frame's translation: at most one
-    /// <see cref="PollEvent"/> to surface plus an optional session fact to
-    /// apply (the machine state leads the event stream), plus an optional
-    /// delivery-accountability violation that surfaces ahead of both. A
-    /// close frame (server-typed or locally synthesized) instead carries
-    /// the teardown.
+    /// <see cref="PollEvent"/> to surface (a game-data codec batch adds
+    /// its other messages in <see cref="MoreEvents"/>) plus an optional
+    /// session fact to apply (the machine state leads the event stream),
+    /// plus an optional delivery-accountability violation that surfaces
+    /// ahead of both. A close frame (server-typed or locally synthesized)
+    /// instead carries the teardown.
     /// </summary>
     internal struct FrameTranslation
     {
@@ -46,6 +48,14 @@ namespace SignalFish.Client.Polling
 
         /// <summary>The event to surface; meaningful only when <see cref="HasEvent"/> is true.</summary>
         internal PollEvent Event;
+
+        /// <summary>
+        /// The events that follow <see cref="Event"/>, in order: the second
+        /// and later messages of a game-data codec batch, each its own
+        /// <c>GameData</c> event with the frame's <c>seq</c>. Null for
+        /// every other frame.
+        /// </summary>
+        internal List<PollEvent>? MoreEvents;
     }
 
     /// <summary>
@@ -260,11 +270,42 @@ namespace SignalFish.Client.Polling
                 )
             )
             {
+                if (refusal.IsCodecSection)
+                {
+                    /*
+                        A well-formed envelope with a malformed codec
+                        section is a protocol violation by the server,
+                        which checks every codec section it relays.
+                    */
+                    ApplyVerdict(
+                        default(MessageKind),
+                        frame.Payload,
+                        gate.RefuseCompactRepresentation(
+                            "an invalid codec section (" + refusal + ")"
+                        ),
+                        ref translated
+                    );
+                    return;
+                }
+
                 translated.HasEvent = true;
                 translated.Event = PollEvent.FromDecodeFailed(
                     refusal.ToDecodeError(),
                     refusal.Offset,
                     frame.Payload
+                );
+                return;
+            }
+
+            if (compact.HasCodec && !gate.IsGameDataCodecsNegotiated)
+            {
+                ApplyVerdict(
+                    default(MessageKind),
+                    frame.Payload,
+                    gate.RefuseCompactRepresentation(
+                        "a codec section, but game_data_codecs was not negotiated"
+                    ),
+                    ref translated
                 );
                 return;
             }
@@ -276,6 +317,21 @@ namespace SignalFish.Client.Polling
                     frame.Payload,
                     gate.RefuseCompactRepresentation(
                         "an addressed frame, but addressed_binary_game_data was not negotiated"
+                    ),
+                    ref translated
+                );
+                return;
+            }
+
+            if (compact.HasCodec && !gate.AcceptedGameDataCodecs.Contains(compact.Codec.Codec))
+            {
+                ApplyVerdict(
+                    default(MessageKind),
+                    frame.Payload,
+                    gate.RefuseCompactRepresentation(
+                        "codec id "
+                            + GameDataCodecSet.IdOf(compact.Codec.Codec)
+                            + ", which this connection did not negotiate"
                     ),
                     ref translated
                 );
@@ -313,6 +369,13 @@ namespace SignalFish.Client.Polling
                 return;
             }
 
+            if (compact.HasCodec)
+            {
+                gate.PruneCodecSenders();
+                TranslateCodecGameData(frame, gate, compact, sender, epoch, json, ref translated);
+                return;
+            }
+
             if (
                 json
                 && !IsJsonValue(compact.Payload.Span, out DecodeError jsonError, out int jsonOffset)
@@ -327,18 +390,12 @@ namespace SignalFish.Client.Polling
                 return;
             }
 
-            IncomingGameData gameData = new IncomingGameData(
-                sender,
-                compact.Payload,
-                compact.Class,
-                classPresent: compact.Class != GameDataClass.Reliable,
-                compact.Key,
-                keyPresent: compact.Class == GameDataClass.Latest,
-                compact.Sequence,
-                epoch
-            );
+            IncomingGameData gameData = CompactGameData(compact, sender, epoch, compact.Payload);
             GateVerdict verdict = gate.RecordGameData(gameData, out _);
             gate.AfterCompactFrame(compact.Index);
+
+            // A plain frame can retire an index too: its codec state goes with it.
+            gate.PruneCodecSenders();
             if (ApplyVerdict(default(MessageKind), frame.Payload, verdict, ref translated))
             {
                 return;
@@ -346,6 +403,145 @@ namespace SignalFish.Client.Polling
 
             translated.HasEvent = true;
             translated.Event = PollEvent.FromGameData(gameData, frame.Payload);
+        }
+
+        /// <summary>
+        /// Translates one compact frame with a codec section, after the
+        /// shape checks and the sender resolution: the body decodes into
+        /// one message or a batch's messages; the frame's stamp is
+        /// recorded once, whether or not the body decoded (a failed or
+        /// ignored body still counts its <c>seq</c>); a body that did not
+        /// decode surfaces as one bounded
+        /// <see cref="PollEventKind.DecodeFailed"/>
+        /// (<see cref="DecodeError.CodecBody"/>, or the JSON reason when a
+        /// message of an <c>enc=json</c> frame is not one JSON value), at
+        /// the body's offset; every decoded message surfaces as its own
+        /// <c>GameData</c> event with the frame's <c>seq</c>.
+        /// </summary>
+        private static void TranslateCodecGameData(
+            in TransportFrame frame,
+            DeliveryGate gate,
+            in CompactGameDataFrame compact,
+            Guid sender,
+            uint? epoch,
+            bool json,
+            ref FrameTranslation translated
+        )
+        {
+            List<ReadOnlyMemory<byte>> messages = new List<ReadOnlyMemory<byte>>(1);
+            DecodeError failure = DecodeError.CodecBody;
+            CodecDecodeOutcome outcome;
+            if (
+                compact.Codec.IsStateful && gate.IsReplayedGameData(sender, epoch, compact.Sequence)
+            )
+            {
+                /*
+                    A replayed stream frame (a seq this connection already
+                    accepted from the incarnation) never reaches the
+                    decoder: it would corrupt the stream or start a
+                    recovery. The stamp check below reports it.
+                */
+                outcome = CodecDecodeOutcome.Ignored;
+            }
+            else
+            {
+                outcome = gate.Codecs.Decode(
+                    compact.Index,
+                    compact.Sequence,
+                    compact.Codec,
+                    compact.Payload,
+                    gate.CodecDecodeCap,
+                    messages,
+                    out _,
+                    out _
+                );
+            }
+
+            if (outcome == CodecDecodeOutcome.Messages && json)
+            {
+                for (int i = 0; i < messages.Count; i++)
+                {
+                    if (!IsJsonValue(messages[i].Span, out DecodeError jsonError, out _))
+                    {
+                        failure = jsonError;
+                        outcome = CodecDecodeOutcome.Failed;
+                        break;
+                    }
+                }
+            }
+
+            bool decoded = outcome == CodecDecodeOutcome.Messages;
+            IncomingGameData record = CompactGameData(
+                compact,
+                sender,
+                epoch,
+                decoded ? messages[0] : ReadOnlyMemory<byte>.Empty
+            );
+            GateVerdict verdict = gate.RecordGameData(record, out _);
+            gate.AfterCompactFrame(compact.Index);
+            gate.PruneCodecSenders();
+            bool suppressed = ApplyVerdict(
+                default(MessageKind),
+                frame.Payload,
+                verdict,
+                ref translated
+            );
+            if (translated.IsClose)
+            {
+                return;
+            }
+
+            if (outcome == CodecDecodeOutcome.Failed)
+            {
+                translated.HasEvent = true;
+                translated.Event = PollEvent.FromDecodeFailed(
+                    failure,
+                    frame.Payload.Length - compact.Payload.Length,
+                    frame.Payload
+                );
+                return;
+            }
+
+            if (!decoded || suppressed)
+            {
+                return;
+            }
+
+            translated.HasEvent = true;
+            translated.Event = PollEvent.FromGameData(record, frame.Payload);
+            if (messages.Count > 1)
+            {
+                translated.MoreEvents = new List<PollEvent>(messages.Count - 1);
+                for (int i = 1; i < messages.Count; i++)
+                {
+                    translated.MoreEvents.Add(
+                        PollEvent.FromGameData(
+                            CompactGameData(compact, sender, epoch, messages[i]),
+                            frame.Payload
+                        )
+                    );
+                }
+            }
+        }
+
+        /// <summary>One compact frame's game data with the given payload.</summary>
+        private static IncomingGameData CompactGameData(
+            in CompactGameDataFrame compact,
+            Guid sender,
+            uint? epoch,
+            ReadOnlyMemory<byte> payload
+        )
+        {
+            return new IncomingGameData(
+                sender,
+                payload,
+                compact.Class,
+                classPresent: compact.Class != GameDataClass.Reliable,
+                compact.Key,
+                keyPresent: compact.Class == GameDataClass.Latest,
+                compact.Sequence,
+                epoch
+            );
         }
 
         /// <summary>
@@ -535,6 +731,9 @@ namespace SignalFish.Client.Polling
                         protocolInfo.ProtocolVersion,
                         protocolInfo.GameDataFormats,
                         protocolInfo.Capabilities,
+                        protocolInfo.GameDataCodecs,
+                        protocolInfo.MaxOutboundMessageSize,
+                        protocolInfo.GameDataLimits,
                         out refusal
                     );
                 case SessionEventKind.RoomJoined:
@@ -544,6 +743,7 @@ namespace SignalFish.Client.Polling
                     }
 
                     verdict = gate.RebaselineSnapshot(joined.Snapshot.CurrentPlayers);
+                    EnterCodecRoom(gate, verdict, joined.PlayerId, joined.Snapshot);
                     return true;
                 case SessionEventKind.SpectatorJoined:
                     if (
@@ -559,6 +759,12 @@ namespace SignalFish.Client.Polling
                     verdict = gate.RebaselineSnapshot(
                         spectatorJoined.Snapshot.CurrentPlayers,
                         "SpectatorJoined"
+                    );
+                    EnterCodecRoom(
+                        gate,
+                        verdict,
+                        spectatorJoined.SpectatorId,
+                        spectatorJoined.Snapshot
                     );
                     return true;
                 case SessionEventKind.Reconnected:
@@ -576,12 +782,20 @@ namespace SignalFish.Client.Polling
                         reconnect.Snapshot.CurrentPlayers,
                         reconnect.SenderWatermarks
                     );
+                    EnterCodecRoom(gate, verdict, reconnect.PlayerId, reconnect.Snapshot);
                     return true;
                 case SessionEventKind.RoomLeft:
                 case SessionEventKind.SpectatorLeft:
                     gate.ResetRoom();
                     return true;
                 case SessionEventKind.ServerError:
+                    /*
+                        The server ends this client's codec stream at each
+                        refused codec frame and names the refusal only by
+                        an uncorrelated Error: every error resets the
+                        stream.
+                    */
+                    gate.NoteServerError();
                     if (
                         FailureMessage.TryDecode(envelope.Data, out FailureMessage failure)
                         && failure.ErrorCode == UnsupportedGameDataFormatToken
@@ -593,6 +807,23 @@ namespace SignalFish.Client.Polling
                     return true;
                 default:
                     return true;
+            }
+        }
+
+        /// <summary>
+        /// A room snapshot whose fact applies replaces the codec room view
+        /// (players and spectators, this client excluded).
+        /// </summary>
+        private static void EnterCodecRoom(
+            DeliveryGate gate,
+            in GateVerdict verdict,
+            Guid ownId,
+            RoomSnapshot snapshot
+        )
+        {
+            if (!verdict.Suppress && !verdict.Teardown)
+            {
+                gate.EnterCodecRoom(ownId, snapshot.CurrentPlayers, snapshot.CurrentSpectators);
             }
         }
 
@@ -831,10 +1062,13 @@ namespace SignalFish.Client.Polling
                     }
 
                     /*
-                        The roster feed rides the accepted frame (Rust parity:
-                        a gate-refused departure updates no client state —
-                        under Observe the violation surfaces and the frame
-                        still proceeds).
+                        The roster feed rides a frame that the gate lets
+                        through. Under Disconnect and Quarantine a refused
+                        departure updates no client state. Under Observe its
+                        violation surfaces and the frame still reaches the
+                        roster and the event, but the sender-index table and
+                        the codec state change only for an accepted leave
+                        (see DeliveryGate.NotePlayerLeft).
                     */
                     machine.OnPlayerLeft(playerLeft.PlayerId);
                     return PollEvent.FromPlayerLeft(playerLeft.PlayerId, envelope.Raw);
@@ -899,7 +1133,8 @@ namespace SignalFish.Client.Polling
                     verdict = gate.NotePlayerReconnected(
                         playerReconnected.PlayerId,
                         playerReconnected.Epoch,
-                        playerReconnected.SenderIndex
+                        playerReconnected.SenderIndex,
+                        playerReconnected.Player
                     );
                     if (verdict.Suppress)
                     {
@@ -971,6 +1206,7 @@ namespace SignalFish.Client.Polling
                         return PollEvent.FromViolation(envelope.Message, envelope.Raw);
                     }
 
+                    gate.NoteSpectatorJoined(newSpectator.Spectator);
                     return PollEvent.FromNewSpectator(newSpectator, envelope.Raw);
                 case MessageKind.SpectatorDisconnected:
                     if (
@@ -983,6 +1219,7 @@ namespace SignalFish.Client.Polling
                         return PollEvent.FromViolation(envelope.Message, envelope.Raw);
                     }
 
+                    gate.NoteSpectatorLeft(spectatorDisconnected.SpectatorId);
                     return PollEvent.FromSpectatorDisconnected(spectatorDisconnected, envelope.Raw);
                 case MessageKind.DeliveryReport:
                     if (
@@ -1027,6 +1264,8 @@ namespace SignalFish.Client.Polling
                     }
 
                     return PollEvent.FromGoingAway(goingAway, envelope.Raw);
+                case MessageKind.GameDataCodecResyncRequested:
+                    return TranslateCodecResyncRequested(envelope, gate, machine);
                 case MessageKind.NewPeer:
                     if (!NewPeerMessage.TryDecode(envelope.Data, out NewPeerMessage newPeer))
                     {
@@ -1073,6 +1312,48 @@ namespace SignalFish.Client.Polling
                     */
                     return null;
             }
+        }
+
+        /// <summary>
+        /// <c>GameDataCodecResyncRequested { by }</c>: a member asks this
+        /// client for a new <c>zstd_stream</c> reset. Valid only on a
+        /// connection that negotiated <c>game_data_codecs</c>, while this
+        /// client is a seated player (only players send game data). The
+        /// SDK answers on its own (the next stream frame resets with a
+        /// basis of at least <c>by</c>), so an accepted request surfaces
+        /// no event.
+        /// </summary>
+        private static PollEvent? TranslateCodecResyncRequested(
+            in EnvelopeEvent envelope,
+            DeliveryGate gate,
+            SignalFishStateMachine machine
+        )
+        {
+            if (!GameDataCodecNegotiation.TryDecodeResyncRequested(envelope.Data, out uint by))
+            {
+                return PollEvent.FromViolation(envelope.Message, envelope.Raw);
+            }
+
+            if (!gate.IsGameDataCodecsNegotiated)
+            {
+                return PollEvent.FromViolation(
+                    envelope.Message,
+                    "lifecycle violation: GameDataCodecResyncRequested arrived without negotiated game_data_codecs",
+                    envelope.Raw
+                );
+            }
+
+            if (!machine.Membership.IsPresent || machine.Membership.Role != RoomRole.Player)
+            {
+                return PollEvent.FromViolation(
+                    envelope.Message,
+                    "lifecycle violation: GameDataCodecResyncRequested arrived outside a player membership",
+                    envelope.Raw
+                );
+            }
+
+            gate.NoteCodecResyncRequested(by);
+            return null;
         }
 
         /// <summary>

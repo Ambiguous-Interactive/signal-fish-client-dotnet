@@ -19,9 +19,12 @@ kind are populated. The machine applies facts internally; consumers observe
 their consequences as `PollEvent`s and snapshot reads.
 
 **Consumer events (`PollEvent`).** One inbound frame decodes to at most one
-`PollEvent`; frames with no event surface (heartbeat replies,
-client-to-server echoes, room-operation results) are absorbed silently and
-still refresh liveness. A few events are synthetic — they have no wire
+`PollEvent`, except a game-data codec batch, which surfaces one `GameData`
+event per message, in order (see
+[Delivery](delivery.md#game-data-codecs)); frames with no event surface
+(heartbeat replies, client-to-server echoes, room-operation results, a
+server's `GameDataCodecResyncRequested`) are absorbed silently and still
+refresh liveness. A few events are synthetic — they have no wire
 frame behind them: `TransportReady` (connect), `Disconnected`
 (teardown), and the async client's `Reconnecting` / `ReconnectAbandoned`
 markers.
@@ -131,21 +134,21 @@ types themselves:
 | Payload type | Properties | Carried by |
 |---|---|---|
 | `AuthenticatedMessage` | `AppName`, `Organization` (empty when the deployment has none), `RateLimits` (`PerMinute`, `PerHour`, `PerDay`) | `Authenticated` |
-| `ProtocolInfoMessage` | `Capabilities`, `GameDataFormats`, `ProtocolVersion?`, `MinProtocolVersion?`, `MaxProtocolVersion?`, `Transports?`, `MaxOutboundMessageSize?`, `ImplementationVersion?`, `GameDataLimits?` (of `GameDataLimit`: `Encoding`, `MaxBytes`) | `ProtocolInfo` |
+| `ProtocolInfoMessage` | `Capabilities`, `GameDataFormats`, `ProtocolVersion?`, `MinProtocolVersion?`, `MaxProtocolVersion?`, `Transports?`, `MaxOutboundMessageSize?`, `ImplementationVersion?`, `GameDataLimits?` (of `GameDataLimit`: `Encoding`, `MaxBytes`), `GameDataCodecs?` (the accepted codecs) | `ProtocolInfo` |
 | `RoomMembership` | `Role`, `PlayerId`, `RoomId`, `RoomCode`, `IsPresent` | `RoomJoined`, `SpectatorJoined`, `Reconnected` |
 | `RoomSnapshot` | `GameName?`, `MaxPlayers`, `SupportsAuthority`, `IsAuthority`, `LobbyState?`, `RelayType?`, `ReadyPlayers?`, `CurrentPlayers`, `CurrentSpectators`, `IceServers` | the membership-confirming kinds; fields the frame omitted stay at their default — the server tailors the snapshot per audience |
 | `FailureMessage` | `Reason`, `ErrorCode` | `RoomJoinFailed`, `SpectatorJoinFailed`, `ReconnectionFailed`, `ServerError` |
 | `TransportClose` | `Code`, `Kind` | `Disconnected` |
 | `ReconnectStatus` | `Attempt`, `BackoffMilliseconds`, `LastReason?` | `Reconnecting`, `ReconnectAbandoned` |
 | `LobbyStateChangedMessage` | `LobbyState`, `ReadyPlayers`, `AllReady` | `LobbyStateChanged` |
-| `PlayerJoinedMessage` | `Player` (`PlayerInfo`: `Id`, `Name`, `IsAuthority`, `IsReady`, `ConnectedAt?`, `Epoch?`, `Seq?`, `SenderIndex?`) | `PlayerJoined` |
+| `PlayerJoinedMessage` | `Player` (`PlayerInfo`: `Id`, `Name`, `IsAuthority`, `IsReady`, `ConnectedAt?`, `Epoch?`, `Seq?`, `SenderIndex?`, `GameDataCodecs?`, `GameDataFormat?`) | `PlayerJoined` |
 | `PlayerReconnectedMessage` | `PlayerId`, `Epoch?`, `Player?` (`PlayerInfo` current name/readiness/authority; older servers omit it), `SenderIndex?` (compact game data only) | `PlayerReconnected` |
 | `GameStartingMessage` | `PeerConnections` (`PeerConnection`: `PlayerId`, `PlayerName`, `IsAuthority`, `RelayType`, `ConnectionInfo?` — a five-variant union: `direct`, `unity_relay`, `relay`, `webrtc`, `custom`; only a variant's own fields are populated) | `GameStarting` |
 | `AuthorityResponseMessage` | `Granted`, `Reason?` | `AuthorityResponse` |
 | `AuthorityChangedMessage` | `AuthorityPlayer?`, `YouAreAuthority` | `AuthorityChanged` |
 | `IncomingGameData` | `FromPlayer`, `Payload` (verbatim, as UTF-8 bytes), `Class`, `Key`, `Seq?`, `Epoch?` | `GameData` |
 | `SpectatorLeftMessage` | `RoomId?`, `RoomCode?`, `Reason?`, `CurrentSpectators` | `SpectatorLeft` |
-| `NewSpectatorJoinedMessage` | `Spectator` (`SpectatorInfo`: `Id`, `Name`, `ConnectedAt?`), `CurrentSpectators`, `Reason?` | `NewSpectatorJoined` |
+| `NewSpectatorJoinedMessage` | `Spectator` (`SpectatorInfo`: `Id`, `Name`, `ConnectedAt?`, `SenderIndex?`, `GameDataCodecs?`, `GameDataFormat?`), `CurrentSpectators`, `Reason?` | `NewSpectatorJoined` |
 | `SpectatorDisconnectedMessage` | `SpectatorId`, `Reason?`, `CurrentSpectators` | `SpectatorDisconnected` |
 | `DeliveryReportMessage` | `PerClass` (`Reliable`, `Latest`, `Volatile` counters), `Gaps` (`DeliveryGap`: `FromPlayer`, `Epoch`, `FromSeq`, `ToSeq`) | `DeliveryReport` |
 | `RelayStatsMessage` | `IntervalMs`, `SentToYou`, `DroppedForYou`, `BackpressureEvents` | `RelayStats` |

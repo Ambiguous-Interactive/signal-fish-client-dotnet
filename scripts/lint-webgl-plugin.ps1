@@ -22,7 +22,8 @@
       2. Compile check (skipped with -NoBuild): the plugin *.cs plus the
          library sources compile as one netstandard2.1 assembly with
          UNITY_WEBGL defined, warnings as errors - the same shape Unity
-         compiles on the WebGL player.
+         compiles on the WebGL player - against the precompiled DLLs the
+         package bundles in Plugins/Dependencies (#174), as Unity does.
       3. Syntax check: `node --check` on each *.jslib when node is on
          PATH (skipped otherwise; Unity's own build reports syntax
          errors, this just fails faster).
@@ -174,6 +175,15 @@ if (-not $NoBuild) {
                     "        <Compile Include=`"$path`" />"
                 }
             )
+            $bundleRoot = Join-Path $unityRoot 'Packages/com.ambiguous-interactive.signalfish/Plugins/Dependencies'
+            if (Test-Path -LiteralPath $bundleRoot) {
+                $compileItems += @(
+                    foreach ($dll in @(Get-ChildItem -LiteralPath $bundleRoot -File -Filter '*.dll' | Sort-Object -Property Name)) {
+                        $path = $dll.FullName -replace '\\', '/'
+                        "        <Reference Include=`"$($dll.BaseName)`" HintPath=`"$path`" />"
+                    }
+                )
+            }
             $projectLines = @(
                 '<Project Sdk="Microsoft.NET.Sdk">',
                 '    <PropertyGroup>',

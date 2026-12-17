@@ -5,7 +5,7 @@
         <Nullable>enable</Nullable>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <PackageId>SignalFish.Client</PackageId>
-        <Description>C# client SDK for the Signal Fish multiplayer signaling server: rooms, lobbies, readiness, relay, heartbeats, reconnection, spectators, authority, and v3 mesh signaling. Zero dependencies, Unity compatible (netstandard2.1).</Description>
+        <Description>C# client SDK for the Signal Fish multiplayer signaling server: rooms, lobbies, readiness, relay, heartbeats, reconnection, spectators, authority, and v3 mesh signaling. One dependency (ZstdSharp.Port, for the game-data codecs), Unity compatible (netstandard2.1).</Description>
         <Authors>Ambiguous Interactive</Authors>
         <Company>Ambiguous Interactive</Company>
         <PackageTags>multiplayer;networking;signaling;websocket;relay;unity;gamedev</PackageTags>
@@ -20,5 +20,15 @@
     </PropertyGroup>
     <ItemGroup>
         <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    </ItemGroup>
+    <!-- The one allowed package (scripts/lint-zero-dependencies.ps1 keeps
+        an exact allowlist): ZstdSharp.Port is a managed zstd port (MIT)
+        behind the game-data codecs (issue #174). Its netstandard2.1 build
+        depends only on System.Runtime.CompilerServices.Unsafe. The Unity
+        package bundles both DLLs (scripts/sync-unity-package.ps1). Keep
+        the version in step with the bundled DLLs: the sync check fails
+        when they drift. -->
+    <ItemGroup>
+        <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
     </ItemGroup>
 </Project>

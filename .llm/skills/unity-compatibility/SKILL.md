@@ -17,10 +17,10 @@ Mono, IL2CPP, and WebGL. Unity is a first-class consumer, not an afterthought.
    netstandard2.1, it does not exist here.
 2. **No `System.Threading.Channels`.** Bounded queuing is served by the
    internal, channel-free `IBoundedQueue` abstraction — part of how the
-   zero-dependency goal is met (see
+   dependency allowlist stays at one entry (see
    [async-threading](../async-threading/SKILL.md)).
 3. **No `System.Text.Json`** — it is absent from netstandard2.1 and from
-   Unity. Zero-dependency JSON is achieved by the hand-rolled UTF-8 codec
+   Unity. Dependency-free JSON is achieved by the hand-rolled UTF-8 codec
    (see [json-serialization](../json-serialization/SKILL.md)); never add a
    JSON serialization package or serializer source generators.
 4. No DI containers, no reflection-heavy magic, no `dynamic`, no
@@ -82,10 +82,18 @@ live in-browser behavior remains an M7.4 runbook item.
 
 ## Dependencies policy
 
-- **Zero dependencies is achieved policy**: the hand-rolled UTF-8 codec and
-  the channel-free `IBoundedQueue` keep the library NuGet-free. Keep it that
-  way. Every candidate dependency must (a) target netstandard2.1, (b) work
-  under IL2CPP, and (c) have a documented escape hatch.
+- **One allowlisted dependency**: the library was NuGet-free until the
+  owner allowed `ZstdSharp.Port` for game-data codecs (#174, 2026-12-17).
+  `scripts/lint-zero-dependencies.ps1` holds the exact allowlist; adding an
+  id is an owner decision. The hand-rolled UTF-8 codec and the
+  channel-free `IBoundedQueue` keep everything else in-house. Every
+  candidate dependency must (a) target netstandard2.1, (b) work under
+  IL2CPP, and (c) have a documented escape hatch.
+- Unity cannot restore NuGet packages: an allowed dependency ships as DLLs
+  in the UPM package's `Plugins/Dependencies/` (laid down and hash-checked
+  by `scripts/sync-unity-package.ps1`; licenses are hand-written next to
+  them), each with an opt-out define for projects that already carry the
+  assembly (see `docs/unity.md#bundled-zstd`).
 - When adding one, note the Unity verification status in the PR description.
 
 ## Verification checklist for platform-sensitive changes

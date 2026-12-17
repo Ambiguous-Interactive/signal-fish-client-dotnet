@@ -35,6 +35,20 @@ namespace SignalFish.Client
         public const string CompactGameDataCapability = "compact_game_data";
 
         /// <summary>
+        /// The <c>Authenticate.requested_capabilities</c> token that asks
+        /// for automatic game-data codecs (protocol v3, signal-fish-server
+        /// #2057). The SDK owns it: with
+        /// <see cref="CompactGameDataCapability"/> requested and the
+        /// client option <c>GameDataCodecs</c> on (the default), every
+        /// handshake adds it and lists the codecs this SDK decodes; with
+        /// the option off, or without compact frames, the handshake drops
+        /// it. Once <c>ProtocolInfo</c> echoes it, binary sends are
+        /// compressed when every other room member decodes the chosen
+        /// codec, and codec frames decode on their own.
+        /// </summary>
+        public const string GameDataCodecsCapability = "game_data_codecs";
+
+        /// <summary>
         /// The version reported when the assembly carries no MinVer stamp
         /// (Unity and other engine consumers compile the mirrored source
         /// without the git tag pipeline).

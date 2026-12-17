@@ -271,7 +271,8 @@ namespace SignalFish.Client.Tests.V3
         public void MalformedFrameSurfacesBoundedDecodeFailed()
         {
             DeliveryGate gate = CompactGate(DeliveryViolationPolicy.Disconnect);
-            FrameTranslation translated = Feed(gate, new byte[] { 0x80, 0x01, 0x2b });
+            // Class 11 is a reserved class: a header refusal, never a codec-section one.
+            FrameTranslation translated = Feed(gate, new byte[] { 0x03, 0x01, 0x2b });
 
             Assert.That(translated.IsClose, Is.False, "a decode failure is never a teardown");
             Assert.That(translated.Event.Kind, Is.EqualTo(PollEventKind.DecodeFailed));

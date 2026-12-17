@@ -133,6 +133,13 @@ dotnet_diagnostic.CA1859.severity = none
 [src/SignalFish.Client/Polling/SignalFishPollingClient.cs]
 dotnet_diagnostic.CA1031.severity = none
 
+# Codec bodies come from the network (decode) or run inside the async
+# session loop (encode). Any fault there must become a codec failure: a
+# DecodeFailed (CodecBody) event, or a plain send that ends the stream.
+# It must never escape Poll or fault the session loop.
+[src/SignalFish.Client/Protocol/GameDataCodecBodies.cs]
+dotnet_diagnostic.CA1031.severity = none
+
 # Transport sizing probe is deliberately fail-open: any failure (malformed
 # body, proxy interference, exotic socket error) must fall back to the
 # protocol default instead of blocking the connect. The catch-all is the

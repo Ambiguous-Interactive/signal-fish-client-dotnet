@@ -56,6 +56,8 @@ namespace SignalFish.Client.Protocol
             "SpectatorJoined",
             "SpectatorLeft",
             "RelayStats",
+            "GameDataCodecResync",
+            "GameDataCodecResyncRequested",
         };
 
         private static readonly byte[][] NameBytes = BuildNameBytes();

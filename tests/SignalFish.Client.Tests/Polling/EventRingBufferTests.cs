@@ -5,6 +5,7 @@ namespace SignalFish.Client.Tests.Polling
     using NUnit.Framework;
     using SignalFish.Client.Polling;
     using SignalFish.Client.Protocol;
+    using SignalFish.Client.Transport;
 
     /// <summary>
     /// Red-green anchors for the event ring: FIFO order, consumption
@@ -15,6 +16,7 @@ namespace SignalFish.Client.Tests.Polling
     {
         private static readonly int[] ThreeTags = { 1, 2, 3 };
         private static readonly int[] TwoTags = { 2, 3 };
+        private static readonly int[] SixTags = { 1, 2, 3, 4, 5, 6 };
 
         [Test]
         public void DrainWalksOldestFirstAndEmptiesTheRing()
@@ -103,6 +105,38 @@ namespace SignalFish.Client.Tests.Polling
 
             Assert.That(seen, Is.EqualTo(expected));
             Assert.That(ring.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void DrainRefillsFromTheOverflowWithDisconnectedLast()
+        {
+            EventRingBuffer ring = new EventRingBuffer(4, 2);
+            ring.TryEnqueue(Make(1));
+            for (int tag = 2; tag <= 6; tag++)
+            {
+                ring.Overflow(Make(tag));
+            }
+
+            ring.Overflow(PollEvent.Disconnected(new TransportClose(1000)));
+            ring.Refill();
+            Assert.That(ring.Count, Is.EqualTo(2), "a refill stops at the regular cap");
+            Assert.That(ring.OverflowCount, Is.EqualTo(5));
+
+            List<int> seen = new List<int>();
+            PollEventKind lastKind = default;
+            foreach (PollEvent pollEvent in ring.DrainEvents())
+            {
+                lastKind = pollEvent.Kind;
+                if (pollEvent.Kind == PollEventKind.DecodeFailed)
+                {
+                    seen.Add(KindTag(pollEvent));
+                }
+            }
+
+            Assert.That(seen, Is.EqualTo(SixTags));
+            Assert.That(lastKind, Is.EqualTo(PollEventKind.Disconnected));
+            Assert.That(ring.Count, Is.Zero);
+            Assert.That(ring.OverflowCount, Is.Zero);
         }
 
         [Test]

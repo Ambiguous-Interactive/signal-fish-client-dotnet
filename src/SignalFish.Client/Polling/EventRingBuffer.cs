@@ -1,6 +1,7 @@
 namespace SignalFish.Client.Polling
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// Fixed-capacity ring of <see cref="PollEvent"/> structs: allocated
@@ -9,21 +10,42 @@ namespace SignalFish.Client.Polling
     /// Backpressure is cooperative: a full ring rejects enqueues and the
     /// client stops consuming transport frames until the game drains.
     /// </summary>
+    /// <remarks>
+    /// The overflow holds the events of one frame that did not fit (a
+    /// game-data codec batch), and a terminal <c>Disconnected</c> behind
+    /// them. They move into the ring, in order, as it drains: a drain walk
+    /// refills the ring, so it yields them without another poll.
+    /// </remarks>
     internal sealed class EventRingBuffer
     {
-        /// <summary>Gets the number of pending events.</summary>
+        /// <summary>Gets the number of events in the ring (the overflow not included).</summary>
         internal int Count { get; private set; }
+
+        /// <summary>Gets the number of events in the overflow.</summary>
+        internal int OverflowCount => _overflow?.Count ?? 0;
 
         /// <summary>Gets a value indicating whether the ring can accept no more events.</summary>
         internal bool IsFull => Count == _items.Length;
 
         private readonly PollEvent[] _items;
+        private readonly int _regularCap;
+        private Queue<PollEvent>? _overflow;
         private int _head;
 
         /// <summary>Creates the ring; <paramref name="capacity"/> must be positive.</summary>
         internal EventRingBuffer(int capacity)
+            : this(capacity, capacity) { }
+
+        /// <summary>
+        /// Creates the ring. A refill from the overflow moves regular
+        /// events while the ring holds fewer than
+        /// <paramref name="regularCap"/>; a terminal <c>Disconnected</c>
+        /// may take any free slot.
+        /// </summary>
+        internal EventRingBuffer(int capacity, int regularCap)
         {
             _items = new PollEvent[capacity];
+            _regularCap = regularCap;
         }
 
         /// <summary>
@@ -42,7 +64,37 @@ namespace SignalFish.Client.Polling
             return true;
         }
 
-        /// <summary>Starts a drain walk over the pending events (oldest first).</summary>
+        /// <summary>Queues one event behind the ring and every event already in the overflow.</summary>
+        internal void Overflow(in PollEvent pollEvent)
+        {
+            _overflow ??= new Queue<PollEvent>();
+            _overflow.Enqueue(pollEvent);
+        }
+
+        /// <summary>
+        /// Moves overflow events into the ring, oldest first, while it has
+        /// room (see the constructor).
+        /// </summary>
+        internal void Refill()
+        {
+            while (_overflow is not null && _overflow.Count > 0)
+            {
+                bool terminal = _overflow.Peek().Kind == PollEventKind.Disconnected;
+                if (!terminal && Count >= _regularCap)
+                {
+                    return;
+                }
+
+                if (!TryEnqueue(_overflow.Peek()))
+                {
+                    return;
+                }
+
+                _overflow.Dequeue();
+            }
+        }
+
+        /// <summary>Starts a drain walk over the pending events (oldest first), the overflow included.</summary>
         internal EventDrain DrainEvents()
         {
             return new EventDrain(this);
@@ -88,7 +140,7 @@ namespace SignalFish.Client.Polling
         {
             _ring = ring;
             _current = default;
-            _remaining = ring.Count;
+            _remaining = ring.Count + ring.OverflowCount;
         }
 
         /// <summary>Returns itself; enables <c>foreach</c> over <see cref="EventDrain"/>.</summary>
@@ -103,6 +155,11 @@ namespace SignalFish.Client.Polling
         /// </summary>
         public bool MoveNext()
         {
+            if (_remaining > 0 && _ring.Count == 0)
+            {
+                _ring.Refill();
+            }
+
             if (_remaining == 0 || _ring.Count == 0)
             {
                 _remaining = 0;

@@ -13,7 +13,7 @@ namespace SignalFish.Client.Tests.Transport
     /// <see cref="Abort"/> injects an abrupt (abnormal) close while a receive
     /// is pending. No sockets anywhere.
     /// </summary>
-    internal sealed class FakeTransport : ITransport
+    internal sealed class FakeTransport : ITransport, IOutboundFrameCap
     {
         /// <summary>A wire wait parked until its send count is recorded.</summary>
         private sealed class SendWaiter
@@ -78,6 +78,13 @@ namespace SignalFish.Client.Tests.Transport
                 }
             }
         }
+
+        /// <summary>
+        /// Gets or sets the outbound frame cap: a larger frame throws, as
+        /// <see cref="WebSocketTransport"/> throws, and never reaches the
+        /// wire. No cap by default.
+        /// </summary>
+        public int OutboundCapBytes { get; set; } = int.MaxValue;
 
         private readonly object _gate = new object();
         private readonly Queue<TransportFrame> _incoming = new Queue<TransportFrame>();
@@ -369,6 +376,15 @@ namespace SignalFish.Client.Tests.Transport
             {
                 throw new TransportClosedException(
                     new TransportClose(Volatile.Read(ref _closeCode))
+                );
+            }
+
+            if (frame.Length > OutboundCapBytes)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(frame),
+                    frame.Length,
+                    "Frame exceeds the outbound cap."
                 );
             }
 

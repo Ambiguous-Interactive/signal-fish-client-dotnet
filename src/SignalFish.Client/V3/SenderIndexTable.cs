@@ -162,6 +162,40 @@ namespace SignalFish.Client.V3
             return _entries.TryGetValue(index, out Entry entry) ? entry.Status : default;
         }
 
+        /// <summary>Whether the table names <paramref name="index"/>.</summary>
+        internal bool Contains(uint index)
+        {
+            return _entries.ContainsKey(index);
+        }
+
+        /// <summary>The index of one incarnation, if the table names it.</summary>
+        internal uint? IndexOf(Guid playerId, uint? epoch)
+        {
+            foreach (KeyValuePair<uint, Entry> pair in _entries)
+            {
+                if (pair.Value.IsIncarnation(playerId, epoch))
+                {
+                    return pair.Key;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>The index of a player's live incarnation, if any.</summary>
+        internal uint? LiveIndex(Guid playerId)
+        {
+            foreach (KeyValuePair<uint, Entry> pair in _entries)
+            {
+                if (pair.Value.PlayerId == playerId && pair.Value.Status == SenderIndexStatus.Live)
+                {
+                    return pair.Key;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>
         /// Forgets every index (room or spectator change, <c>Reconnected</c>,
         /// and the end of the connection).

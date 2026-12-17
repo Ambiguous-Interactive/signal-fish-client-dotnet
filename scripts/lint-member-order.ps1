@@ -516,7 +516,8 @@ foreach ($target in $targets) {
             $member = Get-MemberInfo -Stripped $stripped -StartOffset ($lineStart + $col) -BodyEnd $type.Close -EnclosingName $type.Name -EnclosingKeyword $type.Keyword
             if ($null -eq $member) { continue }
             $member.Line = $line + 1
-            $member.Rank = $member.Category * 1000 + $member.Tier * 10 + $member.StaticKey
+            # Static (StaticKey 1) ranks before instance (StaticKey 0) in one category and tier.
+            $member.Rank = $member.Category * 1000 + $member.Tier * 10 + (1 - $member.StaticKey)
 
             if ($null -ne $previous -and $member.Rank -lt $previous.Rank) {
                 $violations.Add(

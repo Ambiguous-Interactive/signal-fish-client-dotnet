@@ -35,6 +35,11 @@ Inject `SystemClock.Instance` for production or a virtual
 | `heartbeatTimeoutMilliseconds` | `int` | `60000` | Liveness timeout: no server frame within this window declares the session dead at the next poll. |
 | `violationPolicy` | `DeliveryViolationPolicy` | `DeliveryViolationPolicy.Quarantine` | Response to delivery-accountability violations (see [Delivery](delivery.md)). |
 
+`WithGameDataCodecs(bool enabled)` returns a copy with game-data codecs
+on or off (`GameDataCodecs`, default `true`): when on, a v3 handshake that
+asks for compact game data also asks for codecs (see
+[Delivery](delivery.md#game-data-codecs)).
+
 ## State accessors
 
 The polling client exposes the same state surface as the async client,
@@ -59,7 +64,8 @@ One frame of work:
 
 1. `Poll()` consumes up to `maxFramesPerPoll` queued transport frames
    (stopping early when the ring approaches capacity), decodes each frame
-   to at most one `PollEvent`, applies session facts to the state machine,
+   to at most one `PollEvent` (a codec batch to one per message), applies
+   session facts to the state machine,
    and runs heartbeat/liveness timing on the injected clock. It returns the
    number of frames consumed and is inert once terminal. An idle poll
    allocates nothing: the single outstanding receive is issued once and
@@ -129,7 +135,7 @@ if (!send.Accepted)
 ```
 
 `DisposeAsync()` tears the session down (idempotent) and disposes the
-transport. The polling client never reconnects on its own; capture
+transport. It completes when the transport's disposal completes. The polling client never reconnects on its own; capture
 `ReconnectContext.TryCapture` baselines and drive
 [manual reconnection](client-api.md#reconnection) yourself.
 
@@ -137,9 +143,10 @@ transport. The polling client never reconnects on its own; capture
 
 Every `PollEvent` carries a `Kind` plus payload properties that are
 meaningful only for that kind (`default` otherwise). One inbound frame
-yields at most one event; frames with no event surface (heartbeat replies,
-client-to-server echoes, room-operation results) are absorbed silently and
-still refresh liveness. `Raw` carries the complete frame as received for
+yields at most one event, except a game-data codec batch, which yields one
+`GameData` event per message; frames with no event surface (heartbeat
+replies, client-to-server echoes, room-operation results) are absorbed
+silently and still refresh liveness. `Raw` carries the complete frame as received for
 advanced inspection (empty for synthetic events).
 
 | Kind | Payload | Meaning |
@@ -220,6 +227,17 @@ consuming transport frames until the game drains — cooperative
 backpressure, so a stalled consumer shows up as transport backlog rather
 than lost gameplay. Two ring slots are always reserved so a teardown on a
 full ring still delivers the one event the game cannot reconstruct from
-`Snapshot`: the terminal `Disconnected`. See [Events](events.md) for the
+`Snapshot`: the terminal `Disconnected`. A codec batch with more messages
+than the ring has room for parks the rest in a backlog. `DrainEvents()`
+yields the backlog after the ring, in order, and `PendingEventCount`
+counts it. No new transport frame is consumed until the backlog is
+empty, and a teardown queues `Disconnected` behind it, so one drain
+after `DisposeAsync()` gives the rest of the batch and then
+`Disconnected`, with no `Poll()`. While the backlog blocks reads, a
+frame that waits in the transport counts as server activity, so the
+heartbeat timeout does not expire on a live server. A close or a failed
+receive is not activity: the next `Poll()` ends the session with that
+close, and its `Disconnected` waits behind the backlog. See
+[Events](events.md) for the
 full consumption contract and [Error Handling](errors.md) for failure
 handling.

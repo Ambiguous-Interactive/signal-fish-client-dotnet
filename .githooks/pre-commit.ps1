@@ -123,12 +123,12 @@ if ($sizeTargets.Count -gt 0) {
 }
 
 if ($srcProjects.Count -gt 0) {
-    Write-Host 'pre-commit: enforcing zero dependencies on src/ projects...'
+    Write-Host 'pre-commit: enforcing the dependency allowlist on src/ projects...'
     $depLinter = Join-Path $repoRoot 'scripts/lint-zero-dependencies.ps1'
     $result = Invoke-LintStep -ScriptPath $depLinter -Params @{ RepoRoot = $repoRoot; Paths = $srcProjects }
     if ($result.ExitCode -ne 0) {
         foreach ($line in $result.Output) { Write-Host "    | $line" }
-        Write-Host 'pre-commit: zero-dependency lint failed. Run:' -ForegroundColor Red
+        Write-Host 'pre-commit: dependency allowlist lint failed. Run:' -ForegroundColor Red
         Write-Host '  pwsh -NoProfile -File scripts/lint-zero-dependencies.ps1' -ForegroundColor Red
         $failed = $true
     }

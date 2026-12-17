@@ -42,6 +42,20 @@ namespace SignalFish.Client.Protocol
         /// </summary>
         public uint? SenderIndex { get; }
 
+        /// <summary>
+        /// Gets the game-data codecs this member decodes (an empty set: no
+        /// codec). Only a connection that negotiated
+        /// <c>game_data_codecs</c> receives it; null otherwise.
+        /// </summary>
+        public GameDataCodecSet? GameDataCodecs { get; }
+
+        /// <summary>
+        /// Gets the member's negotiated game-data format token (for
+        /// example <c>message_pack</c>), sent beside
+        /// <see cref="GameDataCodecs"/>; null otherwise.
+        /// </summary>
+        public string? GameDataFormat { get; }
+
         /// <summary>Initializes a new <see cref="PlayerInfo"/> value.</summary>
         public PlayerInfo(
             Guid id,
@@ -65,6 +79,35 @@ namespace SignalFish.Client.Protocol
             ulong? seq,
             uint? senderIndex
         )
+            : this(
+                id,
+                name,
+                isAuthority,
+                isReady,
+                connectedAt,
+                epoch,
+                seq,
+                senderIndex,
+                gameDataCodecs: null,
+                gameDataFormat: null
+            ) { }
+
+        /// <summary>
+        /// Initializes a new <see cref="PlayerInfo"/> value with its
+        /// compact sender index and its game-data codec fields.
+        /// </summary>
+        public PlayerInfo(
+            Guid id,
+            string name,
+            bool isAuthority,
+            bool isReady,
+            string? connectedAt,
+            uint? epoch,
+            ulong? seq,
+            uint? senderIndex,
+            GameDataCodecSet? gameDataCodecs,
+            string? gameDataFormat
+        )
         {
             Id = id;
             Name = name;
@@ -74,6 +117,8 @@ namespace SignalFish.Client.Protocol
             Epoch = epoch;
             Seq = seq;
             SenderIndex = senderIndex;
+            GameDataCodecs = gameDataCodecs;
+            GameDataFormat = gameDataFormat;
         }
 
         /// <inheritdoc />
@@ -85,7 +130,9 @@ namespace SignalFish.Client.Protocol
             && AuthenticateMessage.NullableStringEquals(ConnectedAt, other.ConnectedAt)
             && Epoch == other.Epoch
             && Seq == other.Seq
-            && SenderIndex == other.SenderIndex;
+            && SenderIndex == other.SenderIndex
+            && GameDataCodecs == other.GameDataCodecs
+            && AuthenticateMessage.NullableStringEquals(GameDataFormat, other.GameDataFormat);
 
         /// <inheritdoc />
         public override bool Equals(object? obj) => obj is PlayerInfo other && Equals(other);
@@ -102,6 +149,8 @@ namespace SignalFish.Client.Protocol
             hash.Add(Epoch);
             hash.Add(Seq);
             hash.Add(SenderIndex);
+            hash.Add(GameDataCodecs);
+            hash.Add(GameDataFormat);
             return hash.ToHashCode();
         }
 
@@ -163,6 +212,8 @@ namespace SignalFish.Client.Protocol
             uint? epoch = null;
             ulong? seq = null;
             uint? senderIndex = null;
+            GameDataCodecSet? codecs = null;
+            string? format = null;
             bool idSeen = false;
             bool authoritySeen = false;
             bool readySeen = false;
@@ -170,6 +221,8 @@ namespace SignalFish.Client.Protocol
             bool epochSeen = false;
             bool seqSeen = false;
             bool senderIndexSeen = false;
+            bool codecsSeen = false;
+            bool formatSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -293,6 +346,21 @@ namespace SignalFish.Client.Protocol
                         senderIndex = indexValue;
                     }
                 }
+                else if (
+                    !CodecMemberReader.TryRead(
+                        ref scanner,
+                        data,
+                        keyRaw,
+                        valueRaw,
+                        ref codecsSeen,
+                        ref codecs,
+                        ref formatSeen,
+                        ref format
+                    )
+                )
+                {
+                    return false;
+                }
 
                 state = scanner.EndMember();
             }
@@ -316,7 +384,9 @@ namespace SignalFish.Client.Protocol
                 connectedAt,
                 epoch,
                 seq,
-                senderIndex
+                senderIndex,
+                codecs,
+                format
             );
             return true;
         }
@@ -442,19 +512,60 @@ namespace SignalFish.Client.Protocol
         /// </summary>
         public string? ConnectedAt { get; }
 
+        /// <summary>
+        /// Gets the spectator's room index. Only a connection that
+        /// negotiated <c>game_data_codecs</c> receives it, and only for a
+        /// spectator that negotiated codecs (the codec barrier's room
+        /// counter); null otherwise.
+        /// </summary>
+        public uint? SenderIndex { get; }
+
+        /// <summary>
+        /// Gets the game-data codecs this spectator decodes (an empty set:
+        /// no codec). Only a connection that negotiated
+        /// <c>game_data_codecs</c> receives it; null otherwise.
+        /// </summary>
+        public GameDataCodecSet? GameDataCodecs { get; }
+
+        /// <summary>
+        /// Gets the spectator's negotiated game-data format token, sent
+        /// beside <see cref="GameDataCodecs"/>; null otherwise.
+        /// </summary>
+        public string? GameDataFormat { get; }
+
         /// <summary>Initializes a new <see cref="SpectatorInfo"/> value.</summary>
         public SpectatorInfo(Guid id, string name, string? connectedAt)
+            : this(id, name, connectedAt, null, null, null) { }
+
+        /// <summary>
+        /// Initializes a new <see cref="SpectatorInfo"/> value with its
+        /// room index and its game-data codec fields.
+        /// </summary>
+        public SpectatorInfo(
+            Guid id,
+            string name,
+            string? connectedAt,
+            uint? senderIndex,
+            GameDataCodecSet? gameDataCodecs,
+            string? gameDataFormat
+        )
         {
             Id = id;
             Name = name;
             ConnectedAt = connectedAt;
+            SenderIndex = senderIndex;
+            GameDataCodecs = gameDataCodecs;
+            GameDataFormat = gameDataFormat;
         }
 
         /// <inheritdoc />
         public bool Equals(SpectatorInfo other) =>
             Id == other.Id
             && AuthenticateMessage.NullableStringEquals(Name, other.Name)
-            && AuthenticateMessage.NullableStringEquals(ConnectedAt, other.ConnectedAt);
+            && AuthenticateMessage.NullableStringEquals(ConnectedAt, other.ConnectedAt)
+            && SenderIndex == other.SenderIndex
+            && GameDataCodecs == other.GameDataCodecs
+            && AuthenticateMessage.NullableStringEquals(GameDataFormat, other.GameDataFormat);
 
         /// <inheritdoc />
         public override bool Equals(object? obj) => obj is SpectatorInfo other && Equals(other);
@@ -466,6 +577,9 @@ namespace SignalFish.Client.Protocol
             hash.Add(Id);
             hash.Add(Name);
             hash.Add(ConnectedAt);
+            hash.Add(SenderIndex);
+            hash.Add(GameDataCodecs);
+            hash.Add(GameDataFormat);
             return hash.ToHashCode();
         }
 
@@ -524,8 +638,14 @@ namespace SignalFish.Client.Protocol
             Guid id = default;
             string? name = null;
             string? connectedAt = null;
+            uint? senderIndex = null;
+            GameDataCodecSet? codecs = null;
+            string? format = null;
             bool idSeen = false;
             bool connectedAtSeen = false;
+            bool senderIndexSeen = false;
+            bool codecsSeen = false;
+            bool formatSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -568,6 +688,42 @@ namespace SignalFish.Client.Protocol
                         return false;
                     }
                 }
+                else if (scanner.KeyIs(keyRaw, "sender_index"))
+                {
+                    if (senderIndexSeen)
+                    {
+                        return false;
+                    }
+
+                    senderIndexSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        senderIndex = null;
+                    }
+                    else if (!scanner.TryReadUInt32(valueRaw, out uint indexValue))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        senderIndex = indexValue;
+                    }
+                }
+                else if (
+                    !CodecMemberReader.TryRead(
+                        ref scanner,
+                        data,
+                        keyRaw,
+                        valueRaw,
+                        ref codecsSeen,
+                        ref codecs,
+                        ref formatSeen,
+                        ref format
+                    )
+                )
+                {
+                    return false;
+                }
 
                 state = scanner.EndMember();
             }
@@ -577,7 +733,7 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            spectator = new SpectatorInfo(id, name, connectedAt);
+            spectator = new SpectatorInfo(id, name, connectedAt, senderIndex, codecs, format);
             return true;
         }
 
@@ -1128,6 +1284,74 @@ namespace SignalFish.Client.Protocol
             }
 
             message = new PlayerReconnectedMessage(playerId, epoch, player, senderIndex);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reads the two game-data codec members a <c>PlayerInfo</c> or
+    /// <c>SpectatorInfo</c> carries on a codec connection:
+    /// <c>game_data_codecs</c> (an array of codec ids; unknown ids are
+    /// ignored) and <c>game_data_format</c> (a format token, kept
+    /// verbatim). Other keys pass through untouched.
+    /// </summary>
+    internal static class CodecMemberReader
+    {
+        /// <summary>
+        /// False rejects the object: a repeated key or a wrong-typed value.
+        /// A key that is neither member is accepted and skipped.
+        /// </summary>
+        internal static bool TryRead(
+            ref JsonScanner scanner,
+            ReadOnlyMemory<byte> data,
+            Range keyRaw,
+            Range valueRaw,
+            ref bool codecsSeen,
+            ref GameDataCodecSet? codecs,
+            ref bool formatSeen,
+            ref string? format
+        )
+        {
+            if (scanner.KeyIs(keyRaw, "game_data_codecs"))
+            {
+                if (codecsSeen)
+                {
+                    return false;
+                }
+
+                codecsSeen = true;
+                if (scanner.TryReadNull(valueRaw))
+                {
+                    codecs = null;
+                    return true;
+                }
+
+                if (!JsonScanner.TryReadCodecIdArray(data, valueRaw, out GameDataCodecSet set))
+                {
+                    return false;
+                }
+
+                codecs = set;
+                return true;
+            }
+
+            if (scanner.KeyIs(keyRaw, "game_data_format"))
+            {
+                if (formatSeen)
+                {
+                    return false;
+                }
+
+                formatSeen = true;
+                if (scanner.TryReadNull(valueRaw))
+                {
+                    format = null;
+                    return true;
+                }
+
+                return scanner.TryReadString(valueRaw, out format);
+            }
+
             return true;
         }
     }

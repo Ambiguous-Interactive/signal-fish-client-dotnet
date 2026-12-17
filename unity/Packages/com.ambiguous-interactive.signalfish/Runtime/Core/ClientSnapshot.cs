@@ -2,6 +2,7 @@
 namespace SignalFish.Client.Core
 {
     using System;
+    using SignalFish.Client.Protocol;
 
     /// <summary>
     /// Coherent synchronous view of the session state — the Rust client's
@@ -71,6 +72,17 @@ namespace SignalFish.Client.Core
         /// </summary>
         public bool CompactGameData { get; }
 
+        /// <summary>
+        /// Gets the game-data codecs this connection negotiated
+        /// (<c>game_data_codecs</c> requested beside
+        /// <c>compact_game_data</c> and echoed with an accepted list): an
+        /// empty set when codecs are off. While a codec is negotiated,
+        /// binary sends are compressed whenever every other room member
+        /// decodes it, and codec frames decode on their own. Cleared at the
+        /// end of the connection.
+        /// </summary>
+        public GameDataCodecSet GameDataCodecs { get; }
+
         /// <summary>Initializes a new snapshot.</summary>
         public ClientSnapshot(
             bool connected,
@@ -115,6 +127,38 @@ namespace SignalFish.Client.Core
             bool quarantined,
             bool compactGameData
         )
+            : this(
+                connected,
+                transportReady,
+                authenticated,
+                role,
+                playerId,
+                roomId,
+                roomCode,
+                reconnectionToken,
+                isAuthority,
+                negotiatedProtocolVersion,
+                quarantined,
+                compactGameData,
+                GameDataCodecSet.Empty
+            ) { }
+
+        /// <summary>Initializes a new snapshot with the compact game-data flag and the negotiated codecs.</summary>
+        public ClientSnapshot(
+            bool connected,
+            bool transportReady,
+            bool authenticated,
+            RoomRole? role,
+            Guid? playerId,
+            Guid? roomId,
+            string? roomCode,
+            string? reconnectionToken,
+            bool isAuthority,
+            uint? negotiatedProtocolVersion,
+            bool quarantined,
+            bool compactGameData,
+            GameDataCodecSet gameDataCodecs
+        )
         {
             Connected = connected;
             TransportReady = transportReady;
@@ -128,6 +172,7 @@ namespace SignalFish.Client.Core
             NegotiatedProtocolVersion = negotiatedProtocolVersion;
             Quarantined = quarantined;
             CompactGameData = compactGameData;
+            GameDataCodecs = gameDataCodecs;
         }
 
         public static bool operator ==(ClientSnapshot left, ClientSnapshot right)
@@ -157,7 +202,8 @@ namespace SignalFish.Client.Core
                 && IsAuthority == other.IsAuthority
                 && NegotiatedProtocolVersion == other.NegotiatedProtocolVersion
                 && Quarantined == other.Quarantined
-                && CompactGameData == other.CompactGameData;
+                && CompactGameData == other.CompactGameData
+                && GameDataCodecs == other.GameDataCodecs;
         }
 
         public override bool Equals(object obj)
@@ -183,6 +229,7 @@ namespace SignalFish.Client.Core
                 hash = (hash * 31) + NegotiatedProtocolVersion.GetHashCode();
                 hash = (hash * 31) + Quarantined.GetHashCode();
                 hash = (hash * 31) + CompactGameData.GetHashCode();
+                hash = (hash * 31) + GameDataCodecs.GetHashCode();
                 return hash;
             }
         }
@@ -227,13 +274,25 @@ namespace SignalFish.Client.Core
                 + ", "
                 + nameof(CompactGameData)
                 + "="
-                + CompactGameData;
+                + CompactGameData
+                + ", "
+                + nameof(GameDataCodecs)
+                + "="
+                + GameDataCodecs;
         }
 
         /// <summary>Overlays the delivery gate's per-connection state onto a machine snapshot.</summary>
-        internal ClientSnapshot WithDeliveryState(bool quarantined, bool compactGameData)
+        internal ClientSnapshot WithDeliveryState(
+            bool quarantined,
+            bool compactGameData,
+            GameDataCodecSet gameDataCodecs
+        )
         {
-            if (quarantined == Quarantined && compactGameData == CompactGameData)
+            if (
+                quarantined == Quarantined
+                && compactGameData == CompactGameData
+                && gameDataCodecs == GameDataCodecs
+            )
             {
                 return this;
             }
@@ -250,7 +309,8 @@ namespace SignalFish.Client.Core
                 IsAuthority,
                 NegotiatedProtocolVersion,
                 quarantined,
-                compactGameData
+                compactGameData,
+                gameDataCodecs
             );
         }
     }

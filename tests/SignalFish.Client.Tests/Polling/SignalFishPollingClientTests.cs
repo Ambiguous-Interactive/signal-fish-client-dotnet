@@ -3,6 +3,7 @@ namespace SignalFish.Client.Tests.Polling
     using System;
     using System.Collections.Generic;
     using System.Text;
+    using System.Threading;
     using System.Threading.Tasks;
     using NUnit.Framework;
     using SignalFish.Client.Core;
@@ -20,6 +21,51 @@ namespace SignalFish.Client.Tests.Polling
     [TestFixture]
     public class SignalFishPollingClientTests
     {
+        /// <summary>A transport whose disposal completes only when the test lets it.</summary>
+        private sealed class SlowDisposeTransport : ITransport
+        {
+            internal TaskCompletionSource<bool> Disposal { get; } =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            internal int DisposeCount => Volatile.Read(ref _disposeCount);
+
+            private readonly FakeTransport _inner = new FakeTransport();
+            private int _disposeCount;
+
+            public Task ConnectAsync(Uri uri, CancellationToken ct = default)
+            {
+                return _inner.ConnectAsync(uri, ct);
+            }
+
+            public ValueTask<int> SendAsync(
+                ReadOnlyMemory<byte> frame,
+                CancellationToken ct = default
+            )
+            {
+                return _inner.SendAsync(frame, ct);
+            }
+
+            public ValueTask<int> SendBinaryAsync(
+                ReadOnlyMemory<byte> frame,
+                CancellationToken ct = default
+            )
+            {
+                return _inner.SendBinaryAsync(frame, ct);
+            }
+
+            public ValueTask<TransportFrame> ReceiveAsync(CancellationToken ct = default)
+            {
+                return _inner.ReceiveAsync(ct);
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                Interlocked.Increment(ref _disposeCount);
+                await Disposal.Task.ConfigureAwait(false);
+                await _inner.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
         private const string RoomCode = "ABC123";
         private const string PlanGeneration = "00000000-0000-0000-0000-00000000000c";
         private const string StaleGeneration = "99999999-9999-9999-9999-999999999999";
@@ -1363,6 +1409,29 @@ namespace SignalFish.Client.Tests.Polling
             PollEvent pollEvent = Single(client);
             Assert.That(pollEvent.Kind, Is.EqualTo(PollEventKind.Disconnected));
             Assert.That(pollEvent.Close.Code, Is.EqualTo(1006));
+        }
+
+        [Test]
+        public async Task DisposeAsyncCompletesWhenTheTransportDisposalCompletes()
+        {
+            SlowDisposeTransport transport = new SlowDisposeTransport();
+            SignalFishPollingClient client = new SignalFishPollingClient(
+                transport,
+                new VirtualClock()
+            );
+            await ConnectAndSettle(client);
+
+            ValueTask dispose = client.DisposeAsync();
+            Assert.That(client.Phase, Is.EqualTo(ConnectionPhase.Terminal));
+            Assert.That(dispose.IsCompleted, Is.False, "the transport is still closing");
+            ValueTask again = client.DisposeAsync();
+            Assert.That(again.IsCompleted, Is.False, "a second dispose waits for the same close");
+
+            transport.Disposal.SetResult(true);
+            await dispose;
+            await again;
+            Assert.That(transport.DisposeCount, Is.EqualTo(1));
+            Assert.That(Single(client).Kind, Is.EqualTo(PollEventKind.Disconnected));
         }
 
         [Test]

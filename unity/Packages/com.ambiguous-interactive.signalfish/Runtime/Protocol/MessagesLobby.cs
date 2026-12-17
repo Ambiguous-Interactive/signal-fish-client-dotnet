@@ -424,6 +424,13 @@ namespace SignalFish.Client.Protocol
         /// </summary>
         public IReadOnlyList<GameDataLimit>? GameDataLimits { get; }
 
+        /// <summary>
+        /// Gets the game-data codecs this connection accepted (signal-fish-server
+        /// #2057): present only beside the echoed <c>game_data_codecs</c>
+        /// capability. Ids this SDK does not know are dropped while reading.
+        /// </summary>
+        public GameDataCodecSet? GameDataCodecs { get; }
+
         /// <summary>Initializes a new <see cref="ProtocolInfoMessage"/> payload.</summary>
         public ProtocolInfoMessage(
             IReadOnlyList<string> capabilities,
@@ -461,6 +468,35 @@ namespace SignalFish.Client.Protocol
             string? implementationVersion,
             IReadOnlyList<GameDataLimit>? gameDataLimits
         )
+            : this(
+                capabilities,
+                gameDataFormats,
+                protocolVersion,
+                minProtocolVersion,
+                maxProtocolVersion,
+                transports,
+                maxOutboundMessageSize,
+                implementationVersion,
+                gameDataLimits,
+                gameDataCodecs: null
+            ) { }
+
+        /// <summary>
+        /// Initializes a new <see cref="ProtocolInfoMessage"/> with every
+        /// field, including the accepted game-data codecs.
+        /// </summary>
+        public ProtocolInfoMessage(
+            IReadOnlyList<string> capabilities,
+            IReadOnlyList<string> gameDataFormats,
+            uint? protocolVersion,
+            uint? minProtocolVersion,
+            uint? maxProtocolVersion,
+            IReadOnlyList<string>? transports,
+            uint? maxOutboundMessageSize,
+            string? implementationVersion,
+            IReadOnlyList<GameDataLimit>? gameDataLimits,
+            GameDataCodecSet? gameDataCodecs
+        )
         {
             Capabilities = capabilities;
             GameDataFormats = gameDataFormats;
@@ -471,6 +507,7 @@ namespace SignalFish.Client.Protocol
             MaxOutboundMessageSize = maxOutboundMessageSize;
             ImplementationVersion = implementationVersion;
             GameDataLimits = gameDataLimits;
+            GameDataCodecs = gameDataCodecs;
         }
 
         /// <inheritdoc />
@@ -486,7 +523,8 @@ namespace SignalFish.Client.Protocol
                 ImplementationVersion,
                 other.ImplementationVersion
             )
-            && SequenceEquals(GameDataLimits, other.GameDataLimits);
+            && SequenceEquals(GameDataLimits, other.GameDataLimits)
+            && GameDataCodecs == other.GameDataCodecs;
 
         /// <inheritdoc />
         public override bool Equals(object? obj) =>
@@ -505,6 +543,7 @@ namespace SignalFish.Client.Protocol
             hash.Add(MaxOutboundMessageSize);
             hash.Add(ImplementationVersion);
             hash.Add(SequenceHashCode(GameDataLimits));
+            hash.Add(GameDataCodecs);
             return hash.ToHashCode();
         }
 
@@ -540,6 +579,8 @@ namespace SignalFish.Client.Protocol
             uint? maxOutboundMessageSize = null;
             string? implementationVersion = null;
             IReadOnlyList<GameDataLimit>? gameDataLimits = null;
+            GameDataCodecSet? gameDataCodecs = null;
+            bool gameDataCodecsSeen = false;
             bool protocolVersionSeen = false;
             bool minProtocolVersionSeen = false;
             bool maxProtocolVersionSeen = false;
@@ -729,6 +770,30 @@ namespace SignalFish.Client.Protocol
                         gameDataLimits = parsed;
                     }
                 }
+                else if (scanner.KeyIs(keyRaw, "game_data_codecs"))
+                {
+                    if (gameDataCodecsSeen)
+                    {
+                        return false;
+                    }
+
+                    gameDataCodecsSeen = true;
+                    if (!scanner.TryReadNull(valueRaw))
+                    {
+                        if (
+                            !JsonScanner.TryReadCodecIdArray(
+                                data,
+                                valueRaw,
+                                out GameDataCodecSet parsed
+                            )
+                        )
+                        {
+                            return false;
+                        }
+
+                        gameDataCodecs = parsed;
+                    }
+                }
 
                 state = scanner.EndMember();
             }
@@ -751,7 +816,8 @@ namespace SignalFish.Client.Protocol
                 transports,
                 maxOutboundMessageSize,
                 implementationVersion,
-                gameDataLimits
+                gameDataLimits,
+                gameDataCodecs
             );
             return true;
         }

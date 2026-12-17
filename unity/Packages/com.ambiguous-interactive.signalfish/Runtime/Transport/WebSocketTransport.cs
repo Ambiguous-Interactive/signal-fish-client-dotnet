@@ -22,7 +22,7 @@ namespace SignalFish.Client.Transport
     /// with a short bounded wait, so the server observes a client-initiated
     /// close instead of a TCP abort; any fault falls back to the abort.
     /// </summary>
-    public sealed class WebSocketTransport : ITransport
+    public sealed class WebSocketTransport : ITransport, IOutboundFrameCap
     {
         /// <summary>Server outbound limit default: <c>max_outbound_message_size</c> = 8 MiB.</summary>
         public const int DefaultServerMaxOutboundBytes = 8 * 1024 * 1024;
@@ -45,6 +45,9 @@ namespace SignalFish.Client.Transport
 
         private const string ClientConfigPathSuffix = "client-config";
         private const string MaxOutboundKey = "max_outbound_message_size";
+
+        /// <inheritdoc />
+        int IOutboundFrameCap.OutboundCapBytes => _outboundCapBytes;
 
         private int _state = StateCreated;
         private int _closeCode;

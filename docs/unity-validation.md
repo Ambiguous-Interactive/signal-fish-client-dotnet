@@ -51,7 +51,12 @@ specific: pins, roles, and what to watch.
   in `Assets/` (the assembly survives managed stripping); a WebGL
   build smoke serves a session through the reference browser-WebSocket
   transport; the profiler allocation pass over the scripted lobby
-  session holds the budget.
+  session holds the budget. Game-data codecs (#174): with compact game
+  data requested, the editor, IL2CPP, and WebGL players each send and
+  receive `zstd` and `zstd_stream` frames through the bundled
+  `ZstdSharp.dll`; a project that already carries
+  `System.Runtime.CompilerServices.Unsafe.dll` (for example through
+  the Collections package) builds once its opt-out define is set.
 
 ### FishNet (M8.1)
 

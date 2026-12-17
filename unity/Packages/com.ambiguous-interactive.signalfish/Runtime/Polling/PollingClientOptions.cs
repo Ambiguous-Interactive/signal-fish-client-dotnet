@@ -60,6 +60,17 @@ namespace SignalFish.Client.Polling
         /// </summary>
         public DeliveryViolationPolicy ViolationPolicy { get; }
 
+        /// <summary>
+        /// Gets a value indicating whether a handshake that requests
+        /// <c>compact_game_data</c> also requests automatic game-data
+        /// codecs (<c>game_data_codecs</c>, protocol v3; default
+        /// <see langword="true"/>). The SDK owns the token: on, it is added
+        /// to every such handshake with the codecs this SDK decodes; off,
+        /// it is removed. Codecs never ride without compact frames. Set it
+        /// with <see cref="WithGameDataCodecs"/>.
+        /// </summary>
+        public bool GameDataCodecs { get; private set; } = true;
+
         /// <summary>Initializes the options; every parameter has the documented default.</summary>
         public PollingClientOptions(
             int maxFramesPerPoll = DefaultMaxFramesPerPoll,
@@ -128,6 +139,17 @@ namespace SignalFish.Client.Polling
             HeartbeatIntervalMilliseconds = heartbeatIntervalMilliseconds;
             HeartbeatTimeoutMilliseconds = heartbeatTimeoutMilliseconds;
             ViolationPolicy = violationPolicy;
+        }
+
+        /// <summary>
+        /// Returns a copy of these options with automatic game-data codecs
+        /// on or off (see <see cref="GameDataCodecs"/>).
+        /// </summary>
+        public PollingClientOptions WithGameDataCodecs(bool enabled)
+        {
+            PollingClientOptions copy = (PollingClientOptions)MemberwiseClone();
+            copy.GameDataCodecs = enabled;
+            return copy;
         }
     }
 }
