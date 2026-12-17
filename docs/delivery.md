@@ -94,7 +94,7 @@ The client refuses a broken frame stream:
 | A malformed frame (bad header, truncated or non-minimal varint, zero `seq`) | `DecodeFailed` with `RefusedHeader`, `InvalidVarint`, `InvalidFieldValue`, or `Truncated`. A frame with the codec bit set (`X` = 1) is refused as `RefusedHeader`: this client does not negotiate game-data codecs yet. |
 | An `enc` = json payload that is not one JSON value | `DecodeFailed` at the payload's offset. |
 | An unknown or retired sender index, an addressed frame, an encoding that is neither json nor the negotiated one, or a snapshot, join, or reconnect without a valid sender index | A `ProtocolViolation` under the violation policy. The payload never surfaces, even under `Observe`. |
-| An echo the client did not request, or an echo below protocol v3 | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
+| An echo the client did not request, an echo below protocol v3, or a repeated `ProtocolInfo` that switches compact frames on or off | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
 
 ## Delivery reports
 

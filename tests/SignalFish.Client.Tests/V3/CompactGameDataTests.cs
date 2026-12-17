@@ -105,6 +105,59 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void RepeatedProtocolInfoRevalidatesTheCompactEcho()
+        {
+            DeliveryGate gate = CompactGate();
+            byte[] frame = Server(
+                GameDataFormatToken.Json,
+                GameDataClass.Reliable,
+                0,
+                1,
+                43,
+                JsonPayload
+            );
+            Assert.That(Feed(gate, frame).HasViolation, Is.False);
+
+            Assert.That(
+                gate.OnProtocolInfo(3, CanonicalFormats, CompactEcho, out string? repeat),
+                Is.True,
+                repeat
+            );
+            Assert.That(gate.SenderIndexes.Count, Is.EqualTo(2), "the table survived the repeat");
+            Assert.That(
+                Feed(gate, frame).Violation.Diagnostic,
+                Does.Contain("duplicate/backward"),
+                "the engine kept its cursors"
+            );
+
+            Assert.That(
+                gate.OnProtocolInfo(3, CanonicalFormats, null, out string? dropped),
+                Is.False
+            );
+            Assert.That(dropped, Does.Contain("changed compact_game_data"));
+            Assert.That(gate.IsCompactGameDataNegotiated, Is.True);
+
+            DeliveryGate plain = new DeliveryGate(DeliveryViolationPolicy.Quarantine);
+            Assert.That(plain.OnProtocolInfo(3, CanonicalFormats, null, out _), Is.True);
+            Assert.That(
+                plain.OnProtocolInfo(3, CanonicalFormats, CompactEcho, out string? unrequested),
+                Is.False
+            );
+            Assert.That(unrequested, Does.Contain("unrequested compact_game_data"));
+            Assert.That(plain.IsCompactGameDataNegotiated, Is.False);
+
+            DeliveryGate v2 = new DeliveryGate(DeliveryViolationPolicy.Quarantine);
+            v2.NoteRequestedCapabilities(CompactRequest);
+            Assert.That(v2.OnProtocolInfo(2, CanonicalFormats, null, out _), Is.True);
+            Assert.That(
+                v2.OnProtocolInfo(2, CanonicalFormats, CompactEcho, out string? below),
+                Is.False
+            );
+            Assert.That(below, Does.Contain("below protocol v3"));
+            Assert.That(v2.IsCompactGameDataNegotiated, Is.False);
+        }
+
+        [Test]
         public void RequestAfterNegotiationIsIgnored()
         {
             DeliveryGate gate = new DeliveryGate(DeliveryViolationPolicy.Quarantine);
@@ -389,10 +442,15 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(gap.HasViolation, Is.True);
             Assert.That(gate.Quarantined, Is.True);
 
+            /*
+                Seq 43 is the next one after the baseline (42): the refused
+                45 moved nothing, so only the quarantine keeps it hidden.
+            */
             FrameTranslation healthy = Feed(
                 gate,
-                Server(GameDataFormatToken.Json, GameDataClass.Reliable, 0, 1, 46, JsonPayload)
+                Server(GameDataFormatToken.Json, GameDataClass.Reliable, 0, 1, 43, JsonPayload)
             );
+            Assert.That(healthy.HasViolation, Is.False, healthy.Violation.Diagnostic);
             Assert.That(healthy.HasEvent, Is.False, "quarantine suppresses later room data");
         }
 

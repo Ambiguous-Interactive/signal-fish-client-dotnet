@@ -69,6 +69,10 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- On the async client, a `SendAuthenticate` refused with
+  `SendBufferFull` no longer replaces the game-data format (and
+  capabilities) that the already queued handshake requested, so the
+  negotiation follows the handshake that reaches the wire. (#173)
 - `PlayerReconnected` now carries the server's optional current
   `PlayerInfo` metadata (`PollEvent.PlayerReconnected.Player`), so
   observers replace a returning member's stale name, readiness, and

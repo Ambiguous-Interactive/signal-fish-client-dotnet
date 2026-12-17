@@ -9,6 +9,7 @@ namespace SignalFish.Client.Tests
     using System.Text;
     using FsCheck;
     using FsCheck.Fluent;
+    using Microsoft.FSharp.Core;
     using NUnit.Framework;
     using SignalFish.Client.Protocol;
 
@@ -125,6 +126,12 @@ namespace SignalFish.Client.Tests
                 return payload.ToArray();
             }
         }
+
+        /// <summary>The pinned FsCheck replay seed (issue #173).</summary>
+        private const ulong PropertySeed = 0x0000_0173_2026_1217UL;
+
+        /// <summary>The pinned FsCheck replay gamma (odd, as FsCheck requires).</summary>
+        private const ulong PropertyGamma = 0x9E37_79B9_7F4A_7C15UL;
 
         private static readonly byte[] PayloadJson = Encoding.ASCII.GetBytes("{\"x\":1}");
         private static readonly byte[] PayloadMessagePack = { 0x81, 0xa1, 0x78, 0x01 };
@@ -1018,8 +1025,21 @@ namespace SignalFish.Client.Tests
             return serverHolds && clientHolds;
         }
 
+        /// <summary>
+        /// The runner configuration of every property here: the given test
+        /// count, quiet on success, throwing (with the shrunk
+        /// counterexample) on falsification, and a pinned replay seed so
+        /// every run draws the same samples.
+        /// </summary>
         private static Config PropertyConfig(int maxTest) =>
-            Config.QuickThrowOnFailure.WithMaxTest(maxTest).WithQuietOnSuccess(true);
+            Config
+                .QuickThrowOnFailure.WithMaxTest(maxTest)
+                .WithQuietOnSuccess(true)
+                .WithReplay(
+                    FSharpOption<Replay>.Some(
+                        new Replay(new Rnd(PropertySeed, PropertyGamma), FSharpOption<int>.None)
+                    )
+                );
 
         private static void AssertServerGolden(CompactGameDataFrame frame, string golden)
         {

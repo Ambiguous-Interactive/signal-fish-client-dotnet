@@ -2,7 +2,6 @@ namespace SignalFish.Client.Tests.V3
 {
     using System;
     using System.Collections.Generic;
-    using System.Diagnostics;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -184,6 +183,61 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public async Task RefusedHandshakeKeepsTheQueuedHandshakesRequest()
+        {
+            FakeTransport transport = new FakeTransport();
+            SignalFishClient client = new SignalFishClient(
+                transport,
+                new VirtualClock(),
+                new SignalFishClientOptions(commandCapacity: 1)
+            );
+            await client.ConnectAsync(new Uri("ws://localhost:8080/v2/client"));
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.TransportReady));
+
+            /*
+                Park the first compact handshake mid-send and fill the one
+                queue slot with a second one. A third handshake without the
+                request is refused, and must not replace what the queued
+                handshakes asked for.
+            */
+            TaskCompletionSource<bool> wire = new TaskCompletionSource<bool>();
+            transport.HoldSendsUntil(wire);
+            AuthenticateMessage compact = new AuthenticateMessage(
+                appId: "compact",
+                gameDataFormat: "message_pack",
+                protocolVersion: 3,
+                requestedCapabilities: CompactRequest
+            );
+            Assert.That(client.SendAuthenticate(compact).Accepted, Is.True);
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(
+                await transport.WaitSentTextAsync(1, deadline.Token),
+                Is.True,
+                "the first handshake is on the wire"
+            );
+            Assert.That(client.SendAuthenticate(compact).Accepted, Is.True);
+            CommandSend refused = client.SendAuthenticate(
+                new AuthenticateMessage(appId: "plain", protocolVersion: 3)
+            );
+            Assert.That(refused.Refusal, Is.EqualTo(AdmissionError.SendBufferFull));
+
+            wire.TrySetResult(true);
+            EnqueueText(
+                transport,
+                GoldenFixtures.ReadFirstLineOfType("v2-server-messages.jsonl", "Authenticated")
+            );
+            Assert.That((await NextAsync(client)).Kind, Is.EqualTo(PollEventKind.Authenticated));
+            EnqueueText(transport, CompactProtocolInfo);
+            PollEvent info = await NextAsync(client);
+            Assert.That(info.Kind, Is.EqualTo(PollEventKind.ProtocolInfo), info.Diagnostic);
+            Assert.That(client.Snapshot.CompactGameData, Is.True);
+
+            await client.DisposeAsync();
+        }
+
+        [Test]
         public async Task AsyncClientFramesBinarySendsAsCompactFrames()
         {
             FakeTransport transport = new FakeTransport();
@@ -224,7 +278,14 @@ namespace SignalFish.Client.Tests.V3
                 client.SendBinaryGameData(MessagePackPayload, GameDataClass.Latest, 7).Accepted,
                 Is.True
             );
-            await WaitForAsync(() => transport.SentBinary.Count >= 1, "compact frame on the wire");
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(
+                await transport.WaitSentBinaryAsync(1, deadline.Token),
+                Is.True,
+                "compact frame on the wire"
+            );
             Assert.That(Hex(transport.SentBinary[0]), Is.EqualTo("050781A17801"));
 
             transport.Enqueue(new byte[] { 0x06, 0x01, 0x2b, 0x01 }, isText: false);
@@ -308,17 +369,6 @@ namespace SignalFish.Client.Tests.V3
             PollEvent? pollEvent = await client.DequeueEventAsync(timeout.Token);
             Assert.That(pollEvent, Is.Not.Null, "expected an event before the 60 s timeout");
             return pollEvent.GetValueOrDefault();
-        }
-
-        private static async Task WaitForAsync(Func<bool> done, string because)
-        {
-            Stopwatch deadline = Stopwatch.StartNew();
-            while (!done() && deadline.ElapsedMilliseconds < 60_000)
-            {
-                await Task.Delay(1);
-            }
-
-            Assert.That(done, Is.True, because);
         }
 
         private static string Hex(byte[] bytes)

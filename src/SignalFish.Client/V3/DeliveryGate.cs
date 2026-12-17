@@ -203,7 +203,9 @@ namespace SignalFish.Client.V3
         /// absorbed (the cursors and gap ledger survive), a genuinely
         /// different echo re-swaps so the engine matches the negotiated
         /// floor. An echoed <c>compact_game_data</c> must be a v3 echo of
-        /// this connection's request; then compact frames apply. The
+        /// this connection's request, on every <c>ProtocolInfo</c>
+        /// including a repeat, and a same-version repeat may not switch it
+        /// on or off; then compact frames apply. The
         /// advertised <c>game_data_formats</c> must match the
         /// canonical negotiation order (<c>[json]</c> or
         /// <c>[json, message_pack]</c>; an absent or empty list — a
@@ -222,11 +224,6 @@ namespace SignalFish.Client.V3
         {
             refusal = null;
             bool negotiatedV3 = (negotiatedProtocolVersion ?? 0) >= 3;
-            if (_protocolInfoSeen && negotiatedV3 == _protocolV3)
-            {
-                return true;
-            }
-
             bool compactEchoed =
                 capabilities is not null
                 && ContainsToken(capabilities, SignalFishClientInfo.CompactGameDataCapability);
@@ -241,6 +238,23 @@ namespace SignalFish.Client.V3
             {
                 refusal = "lifecycle violation: ProtocolInfo enabled unrequested compact_game_data";
                 return false;
+            }
+
+            if (_protocolInfoSeen && negotiatedV3 == _protocolV3)
+            {
+                /*
+                    A same-version repeat is absorbed (the engine and the
+                    sender-index table survive) unless it would switch the
+                    frame representation mid-connection.
+                */
+                if (compactEchoed != _compactGameData)
+                {
+                    refusal =
+                        "lifecycle violation: a repeated ProtocolInfo changed compact_game_data";
+                    return false;
+                }
+
+                return true;
             }
 
             if (!ResolveFormatNegotiation(gameDataFormats, out refusal))

@@ -61,9 +61,12 @@ namespace SignalFish.Client.Core
 
         /// <summary>
         /// True when this connection negotiated compact game-data frames
-        /// (<c>compact_game_data</c> requested and echoed on v3): binary
-        /// sends can then use the latest and volatile classes. Cleared at
-        /// the end of the connection.
+        /// (<c>compact_game_data</c> requested and echoed on v3): inbound
+        /// game data arrives in compact frames, and binary sends are framed
+        /// as compact frames. Binary sends, including the latest and
+        /// volatile classes, still need a negotiated non-JSON game-data
+        /// format; this flag alone does not enable them. Cleared at the end
+        /// of the connection.
         /// </summary>
         public bool CompactGameData { get; }
 

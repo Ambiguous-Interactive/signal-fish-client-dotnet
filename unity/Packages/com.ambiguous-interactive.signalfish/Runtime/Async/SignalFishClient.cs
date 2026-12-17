@@ -276,15 +276,17 @@ namespace SignalFish.Client.Async
             /*
                 The requested encoding and capabilities ride the wire: the
                 gate resolves them against ProtocolInfo's advertisement
-                (the reconnect replay below notes its own handshake).
+                (the reconnect replay below notes its own handshake). They
+                are noted under the gate only once the handshake holds a
+                queue slot, so a refused handshake (a full queue) leaves the
+                request of the handshake that will reach the wire in place.
             */
-            _deliveryGate.NoteRequestedFormat(message.GameDataFormat);
-            _deliveryGate.NoteRequestedCapabilities(message.RequestedCapabilities);
             return QueueCommand(
                 ClientCommand.Authenticate,
                 static (FrameBufferWriter writer, AuthenticateMessage payload) =>
                     EnvelopeWriter.WriteAuthenticate(writer, payload),
-                message
+                message,
+                onQueued: NoteHandshakeRequest
             );
         }
 
@@ -883,7 +885,8 @@ namespace SignalFish.Client.Async
             Action<FrameBufferWriter, TState> write,
             TState state,
             bool becomeAuthority = true,
-            GameDataClass delivery = GameDataClass.Reliable
+            GameDataClass delivery = GameDataClass.Reliable,
+            Action<TState>? onQueued = null
         )
         {
             lock (_gate)
@@ -905,6 +908,8 @@ namespace SignalFish.Client.Async
                 {
                     return CommandSend.Refused(AdmissionError.SendBufferFull);
                 }
+
+                onQueued?.Invoke(state);
 
                 /*
                     Arming happens only after the command holds a queue slot,
@@ -962,6 +967,17 @@ namespace SignalFish.Client.Async
                 requestedCapabilities: _options.RequestedCapabilities,
                 connectToken: _options.ConnectToken
             );
+        }
+
+        /// <summary>
+        /// Records what a queued handshake requests (encoding and
+        /// capabilities) for the gate's <c>ProtocolInfo</c> resolution.
+        /// Runs under the gate.
+        /// </summary>
+        private void NoteHandshakeRequest(AuthenticateMessage message)
+        {
+            _deliveryGate.NoteRequestedFormat(message.GameDataFormat);
+            _deliveryGate.NoteRequestedCapabilities(message.RequestedCapabilities);
         }
 
         private void ThrowIfDisposed()
@@ -1387,8 +1403,7 @@ namespace SignalFish.Client.Async
                     */
                     _pingBuffer.Reset();
                     AuthenticateMessage handshake = BuildHandshakeMessage();
-                    _deliveryGate.NoteRequestedFormat(handshake.GameDataFormat);
-                    _deliveryGate.NoteRequestedCapabilities(handshake.RequestedCapabilities);
+                    NoteHandshakeRequest(handshake);
                     EnvelopeWriter.WriteAuthenticate(_pingBuffer, handshake);
                     _ = _commands.TryEnqueue(
                         new QueuedFrame(_pingBuffer.WrittenSpan.ToArray(), binary: false)
