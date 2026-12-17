@@ -55,9 +55,13 @@ namespace SignalFish.Client.V3
                         batching.MaxDelay.Ticks / TimeSpan.TicksPerMillisecond
                     );
                     return true;
-                default:
+                case GameDataBatchingMode.Off:
                     limits = default;
                     return false;
+                default:
+                    throw new InvalidOperationException(
+                        "Unknown game-data batching mode " + batching.Mode + "."
+                    );
             }
         }
 

@@ -6,15 +6,24 @@ namespace SignalFish.Client.Core
     /// <summary>How a client holds its binary game data (see <see cref="GameDataBatching"/>).</summary>
     public enum GameDataBatchingMode
     {
+        /// <summary>
+        /// Sentinel for <c>default(GameDataBatchingMode)</c>; not a mode.
+        /// <see cref="GameDataBatching.Mode"/> never returns it.
+        /// </summary>
+        [Obsolete(
+            "This value only exists so the enum default (0) is not a mode. Read GameDataBatching.Mode, which gives Off for default(GameDataBatching)."
+        )]
+        None = 0,
+
         /// <summary>Every message is its own frame (the default).</summary>
-        Off = 0,
+        Off = 1,
 
         /// <summary>
         /// Hold messages until the end of the application's tick: the
         /// polling client sends them in its next <c>Poll</c>; the async
         /// client sends them at <c>FlushGameData</c>.
         /// </summary>
-        PerTick = 1,
+        PerTick = 2,
 
         /// <summary>
         /// Hold messages until the oldest one has waited
@@ -22,7 +31,7 @@ namespace SignalFish.Client.Core
         /// reaches <see cref="GameDataBatching.MaxBytes"/> or
         /// <see cref="GameDataBatching.MaxMessages"/>.
         /// </summary>
-        Window = 2,
+        Window = 3,
     }
 
     /// <summary>
@@ -72,8 +81,12 @@ namespace SignalFish.Client.Core
         /// <summary>Gets the longest accepted <see cref="MaxDelay"/>: 1 s.</summary>
         public static TimeSpan MaxWindowDelay => TimeSpan.FromSeconds(1);
 
-        /// <summary>Gets the mode.</summary>
-        public GameDataBatchingMode Mode { get; }
+        /// <summary>
+        /// Gets the mode. <c>default(GameDataBatching)</c> is
+        /// <see cref="GameDataBatchingMode.Off"/>.
+        /// </summary>
+        public GameDataBatchingMode Mode =>
+            _mode == default(GameDataBatchingMode) ? GameDataBatchingMode.Off : _mode;
 
         /// <summary>Gets how long the oldest held message may wait (<see cref="GameDataBatchingMode.Window"/> only; zero otherwise).</summary>
         public TimeSpan MaxDelay { get; }
@@ -88,6 +101,9 @@ namespace SignalFish.Client.Core
         /// <summary>Gets the most messages in one batch (<see cref="GameDataBatchingMode.Window"/> only; zero otherwise).</summary>
         public int MaxMessages { get; }
 
+        // Zero in default(GameDataBatching): Mode reads it as Off.
+        private readonly GameDataBatchingMode _mode;
+
         private GameDataBatching(
             GameDataBatchingMode mode,
             TimeSpan maxDelay,
@@ -95,7 +111,7 @@ namespace SignalFish.Client.Core
             int maxMessages
         )
         {
-            Mode = mode;
+            _mode = mode;
             MaxDelay = maxDelay;
             MaxBytes = maxBytes;
             MaxMessages = maxMessages;

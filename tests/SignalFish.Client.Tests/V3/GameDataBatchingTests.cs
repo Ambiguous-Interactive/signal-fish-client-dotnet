@@ -64,6 +64,26 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void TheModeZeroIsAnObsoleteNoneSentinel()
+        {
+            Assert.That(Enum.GetName(typeof(GameDataBatchingMode), 0), Is.EqualTo("None"));
+            Assert.That(
+                typeof(GameDataBatchingMode)
+                    .GetField("None")!
+                    .IsDefined(typeof(ObsoleteAttribute), inherit: false),
+                Is.True
+            );
+
+            // The zero mode of default(GameDataBatching) still reads as Off.
+            Assert.That(default(GameDataBatching).Mode, Is.EqualTo(GameDataBatchingMode.Off));
+            Assert.That(default(GameDataBatching).ToString(), Is.EqualTo("Off"));
+            Assert.That(
+                default(GameDataBatching).GetHashCode(),
+                Is.EqualTo(GameDataBatching.Off.GetHashCode())
+            );
+        }
+
+        [Test]
         public void TheWindowAcceptsItsBounds()
         {
             GameDataBatching low = GameDataBatching.Window(
