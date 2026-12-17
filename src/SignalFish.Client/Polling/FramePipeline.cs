@@ -392,6 +392,9 @@ namespace SignalFish.Client.Polling
             IncomingGameData gameData = CompactGameData(compact, sender, epoch, compact.Payload);
             GateVerdict verdict = gate.RecordGameData(gameData, out _);
             gate.AfterCompactFrame(compact.Index);
+
+            // A plain frame can retire an index too: its codec state goes with it.
+            gate.PruneCodecSenders();
             if (ApplyVerdict(default(MessageKind), frame.Payload, verdict, ref translated))
             {
                 return;

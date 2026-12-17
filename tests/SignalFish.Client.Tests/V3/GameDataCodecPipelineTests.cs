@@ -774,6 +774,128 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void ARefusedDeliveryReportStartsNoStreamRecovery()
+        {
+            Pipeline pipeline = new Pipeline(policy: DeliveryViolationPolicy.Observe);
+            List<byte[]> bodies = StreamBodies(Repetitive(100));
+            Assert.That(
+                pipeline.Feed(StreamFrame(43, 1, bodies[0])).Event.Kind,
+                Is.EqualTo(PollEventKind.GameData)
+            );
+
+            // An inverted gap range: the engine refuses the report, and Observe keeps going.
+            FrameTranslation refused = pipeline.FeedText(
+                GapReport(46, 45, "unsupported_format", reliableUnsupported: 1)
+            );
+            Assert.That(refused.HasViolation, Is.True);
+            Assert.That(refused.IsClose, Is.False);
+            Assert.That(pipeline.Gate.TryTakeCodecResync(0, out _), Is.False);
+            Assert.That(pipeline.Gate.Codecs.InRecovery(1), Is.False);
+
+            // The same gap in an accepted report starts the recovery.
+            FrameTranslation accepted = pipeline.FeedText(
+                GapReport(45, 46, "unsupported_format", reliableUnsupported: 2)
+            );
+            Assert.That(accepted.HasViolation, Is.False, accepted.Violation.Diagnostic);
+            Assert.That(pipeline.Gate.TryTakeCodecResync(0, out uint index), Is.True);
+            Assert.That(index, Is.EqualTo(1u));
+        }
+
+        [Test]
+        public void AStaleLeaveKeepsTheLivePlayerInTheCodecSelection()
+        {
+            Pipeline pipeline = new Pipeline(policy: DeliveryViolationPolicy.Observe);
+            byte[] payload = Repetitive(200);
+            pipeline.FeedText(
+                "{\"type\": \"PlayerJoined\", \"data\": {\"player\": "
+                    + PlayerJson("00000000-0000-0000-0000-00000000000c", 2, "[0, 1]")
+                    + "}}"
+            );
+
+            // The peer reconnects as a new incarnation (index 3) without codecs: no codec fits the room.
+            string reconnected =
+                "{\"id\": \""
+                + Peer
+                + "\", \"name\": \"p\", \"is_authority\": false, \"is_ready\": false, "
+                + "\"epoch\": 2, \"seq\": 0, \"sender_index\": 3}";
+            FrameTranslation back = pipeline.FeedText(
+                "{\"type\": \"PlayerReconnected\", \"data\": {\"player_id\": \""
+                    + Peer
+                    + "\", \"epoch\": 2, \"sender_index\": 3, \"player\": "
+                    + reconnected
+                    + "}}"
+            );
+            Assert.That(back.HasViolation, Is.False, back.Violation.Diagnostic);
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04")
+            );
+
+            // A leave of the old incarnation (index 1) keeps the live peer (index 3) in the selection.
+            FrameTranslation old = pipeline.FeedText(LeftWire(1, 42));
+            Assert.That(old.HasViolation, Is.False, old.Violation.Diagnostic);
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04"),
+                "the live peer decodes no codec"
+            );
+
+            // Once the new incarnation sends, a late repeat of that leave is refused; the peer still counts.
+            CompactGameDataFrame fromNew = CompactGameDataFrame.ServerBroadcast(
+                GameDataFormatToken.MessagePack,
+                GameDataClass.Reliable,
+                0,
+                3,
+                1,
+                new byte[] { 0x90 }
+            );
+            ArrayBufferWriter<byte> wire = new ArrayBufferWriter<byte>();
+            Assert.That(fromNew.TryEncodeServer(wire, out _), Is.True);
+            FrameTranslation sent = pipeline.Feed(wire.WrittenSpan.ToArray());
+            Assert.That(sent.HasViolation, Is.False, sent.Violation.Diagnostic);
+            FrameTranslation stale = pipeline.FeedText(LeftWire(1, 42));
+            Assert.That(stale.HasViolation, Is.True, "the engine refuses the stale leave");
+            Assert.That(stale.IsClose, Is.False);
+            Assert.That(
+                Header(pipeline.Gate.FrameBinaryGameData(payload, GameDataClass.Reliable, 0)),
+                Is.EqualTo("04"),
+                "the live peer still decodes no codec"
+            );
+        }
+
+        [Test]
+        public void APlainFrameThatRetiresAnIndexDropsItsCodecState()
+        {
+            Pipeline pipeline = new Pipeline();
+            List<byte[]> bodies = StreamBodies(Repetitive(100));
+            Assert.That(
+                pipeline.Feed(StreamFrame(43, 1, bodies[0])).Event.Kind,
+                Is.EqualTo(PollEventKind.GameData)
+            );
+            Assert.That(pipeline.Gate.Codecs.TrackedSenders, Is.EqualTo(1));
+
+            // The peer leaves with one frame still on the way: its index waits for it.
+            FrameTranslation left = pipeline.FeedText(LeftWire(1, 44));
+            Assert.That(left.HasViolation, Is.False, left.Violation.Diagnostic);
+            Assert.That(pipeline.Gate.Codecs.TrackedSenders, Is.EqualTo(1));
+
+            // The last frame is plain: it retires the index, and the codec state goes with it.
+            FrameTranslation last = pipeline.Feed(
+                ServerFrame(
+                    GameDataFormatToken.MessagePack,
+                    GameDataClass.Reliable,
+                    0,
+                    44,
+                    null,
+                    new byte[] { 0x90 }
+                )
+            );
+            Assert.That(last.HasViolation, Is.False, last.Violation.Diagnostic);
+            Assert.That(pipeline.Gate.SenderIndexes.Contains(1), Is.False);
+            Assert.That(pipeline.Gate.Codecs.TrackedSenders, Is.Zero);
+        }
+
+        [Test]
         public void AResyncRequestRaisesTheNextResetsBasis()
         {
             Pipeline pipeline = new Pipeline();
@@ -1391,6 +1513,17 @@ namespace SignalFish.Client.Tests.V3
             }
 
             return json + "}";
+        }
+
+        private static string LeftWire(uint epoch, ulong finalSeq)
+        {
+            return "{\"type\": \"PlayerLeft\", \"data\": {\"player_id\": \""
+                + Peer
+                + "\", \"epoch\": "
+                + epoch
+                + ", \"final_seq\": "
+                + finalSeq
+                + "}}";
         }
 
         private static string RoomJoinedWire()

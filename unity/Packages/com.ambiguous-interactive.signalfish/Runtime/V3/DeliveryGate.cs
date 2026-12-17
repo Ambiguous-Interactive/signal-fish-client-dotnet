@@ -821,13 +821,31 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal GateVerdict NotePlayerLeft(Guid playerId, uint? epoch, ulong? finalSeq)
         {
-            GateVerdict verdict = Settle(
-                _engine.NotePlayerLeft(playerId, epoch, finalSeq, out string? diagnostic),
-                diagnostic
+            bool accepted = _engine.NotePlayerLeft(
+                playerId,
+                epoch,
+                finalSeq,
+                out string? diagnostic
             );
+            GateVerdict verdict = Settle(accepted, diagnostic);
             if (_compactGameData && !verdict.Suppress)
             {
-                _codecs.PlayerLeft(playerId, _senderIndexes.IndexOf(playerId, epoch));
+                uint? index = _senderIndexes.IndexOf(playerId, epoch);
+                if (accepted)
+                {
+                    _codecs.PlayerLeft(playerId, index);
+                }
+                else if (index.HasValue)
+                {
+                    /*
+                        A refused leave (Observe) can name an older
+                        incarnation: the player's live member stays in
+                        the codec selection. The named incarnation ends,
+                        as the table departs it below.
+                    */
+                    _codecs.EndIncarnation(index.GetValueOrDefault());
+                }
+
                 _senderIndexes.Leave(playerId, epoch, _engine);
                 PruneCodecSenders();
             }
@@ -945,10 +963,12 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal GateVerdict RecordReport(in DeliveryReportMessage report)
         {
-            GateVerdict verdict = Settle(
-                _engine.RecordReport(report.Gaps, report.PerClass, out string? diagnostic),
-                diagnostic
+            bool accepted = _engine.RecordReport(
+                report.Gaps,
+                report.PerClass,
+                out string? diagnostic
             );
+            GateVerdict verdict = Settle(accepted, diagnostic);
             if (_compactGameData && !verdict.Suppress)
             {
                 /*
@@ -959,8 +979,10 @@ namespace SignalFish.Client.V3
                     frame: zstd_stream goes only on reliable broadcasts,
                     and the other reasons omit latest and volatile values,
                     which a coalescing key can supersede on every tick.
+                    Only a report the engine accepted has gaps: a refused
+                    one (Observe) records none, so it starts no recovery.
                 */
-                if (_codecs.IsNegotiated && report.Gaps is not null)
+                if (accepted && _codecs.IsNegotiated && report.Gaps is not null)
                 {
                     for (int i = 0; i < report.Gaps.Count; i++)
                     {

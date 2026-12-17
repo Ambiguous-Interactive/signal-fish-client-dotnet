@@ -136,7 +136,8 @@ Receiving:
   `GameDataCodecResync` for that sender, repeats it every second, and
   drops the sender's stream frames until the sender starts a new
   stream. A `DeliveryReport` gap with the reason `unsupported_format`
-  in a sender's stream does the same. No other gap does.
+  in a sender's stream does the same. No other gap does, and a report
+  that the client refuses starts no recovery.
 
 Sending (`SendBinaryGameData`):
 

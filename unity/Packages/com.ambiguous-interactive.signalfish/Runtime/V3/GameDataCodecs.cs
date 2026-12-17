@@ -442,13 +442,20 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
-        /// <c>PlayerLeft</c>: the member no longer counts in the selection,
-        /// and its incarnation's recovery ends. Its decoder stays for
-        /// trailing frames until the index retires.
+        /// <c>PlayerLeft</c> of the incarnation with sender index
+        /// <paramref name="index"/>: the member no longer counts in the
+        /// selection, and the incarnation's recovery ends. Its decoder
+        /// stays for trailing frames until the index retires. A leave of
+        /// an older incarnation keeps the member of a newer one (a
+        /// reconnect gave it another index).
         /// </summary>
         internal void PlayerLeft(Guid playerId, uint? index)
         {
-            _members.Remove(playerId);
+            if (_members.TryGetValue(playerId, out Member member) && member.Index == index)
+            {
+                _members.Remove(playerId);
+            }
+
             if (index.HasValue)
             {
                 EndIncarnation(index.GetValueOrDefault());
