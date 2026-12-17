@@ -18,9 +18,11 @@ JSON `GameData` carries an optional v3 classification
 | `GameDataClass.Latest` | 2 | Coalescing: the server retains only the newest queued value per sender-defined `key`. | Replaceable state such as position or aim. |
 | `GameDataClass.Volatile` | 3 | Opportunistic: dropped under pressure rather than backlogged; never paces the sender. | Ephemeral effects and frequent samples. |
 
-Raw binary game data (`SendBinaryGameData`) carries no class metadata:
-it is **always reliable** and shares the sender's per-room sequence
-stream with their JSON frames (`BinaryGameDataFrame`).
+Binary game data (`SendBinaryGameData`) shares the sender's per-room
+sequence stream with their JSON frames. Without compact frames it is the
+raw payload with no class metadata, so it is **always reliable**
+(`BinaryGameDataFrame`). On a connection that negotiated compact frames
+it can use every class (see [Compact game data](#compact-game-data)).
 
 ## Sequence stamps and accountability
 
@@ -53,6 +55,46 @@ Every frame is also labeled for the application:
 incarnation; `GameDataDisposition.Stale` means it is trailing data of a
 departed or superseded incarnation — the accounting still advances but
 the payload is not surfaced.
+
+## Compact game data
+
+A server with the `compact_game_data` capability can relay game data in
+compact binary frames: a one-byte header and short LEB128 varints
+replace the JSON or MessagePack envelope, so a small game-data frame
+costs a few bytes of envelope instead of dozens. The client opts in;
+nothing changes for a connection that does not ask.
+
+To opt in, negotiate protocol v3 and list
+`SignalFishClientInfo.CompactGameDataCapability` (`"compact_game_data"`)
+in `AuthenticateMessage(requestedCapabilities: ...)`. On the async
+client, list it in `SignalFishClientOptions(requestedCapabilities: ...)`
+too, so an automatic reconnect asks again. The capability applies only
+when `ProtocolInfo.Capabilities` echoes it; `ClientSnapshot.CompactGameData`
+reports the outcome. On such a connection:
+
+- Every relayed game-data frame arrives as a compact frame. The client
+  maps the frame's sender index to the player and surfaces the usual
+  `GameData` event with `FromPlayer`, `Class`, `Key`, `Seq`, and `Epoch`.
+  A frame the sender wrote as JSON arrives as JSON bytes (`enc` = json);
+  other payloads arrive in the negotiated encoding.
+- `SendBinaryGameData(payload, classification, key)` sends a compact
+  frame in the negotiated encoding with any class. `SendGameData` keeps
+  sending JSON text frames.
+- Room snapshots, `PlayerJoined`, and `PlayerReconnected` carry each
+  player's sender index (`PlayerInfo.SenderIndex`,
+  `PlayerReconnectedMessage.SenderIndex`). An index stays valid while the
+  player's frames are still due: after a departure until `final_seq` is
+  delivered or reported as a gap, and after a reconnect until the first
+  frame on the new index.
+
+The client refuses a broken frame stream:
+
+| What arrives | Result |
+|--------------|--------|
+| A malformed frame (bad header, truncated or non-minimal varint, zero `seq`) | `DecodeFailed` with `RefusedHeader`, `InvalidVarint`, `InvalidFieldValue`, or `Truncated`. A frame with the codec bit set (`X` = 1) is refused as `RefusedHeader`: this client does not negotiate game-data codecs yet. |
+| An `enc` = json payload that is not one JSON value | `DecodeFailed` at the payload's offset. |
+| An unknown or retired sender index, an addressed frame, an encoding that is neither json nor the negotiated one, or a snapshot, join, or reconnect without a valid sender index | A `ProtocolViolation` under the violation policy. The payload never surfaces, even under `Observe`. |
+| An echo the client did not request, an echo below protocol v3, or a repeated `ProtocolInfo` that switches compact frames on or off | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
 
 ## Delivery reports
 
@@ -140,7 +182,7 @@ Every hop is bounded, and no hop drops silently:
 | State transitions, chat, roster changes | `GameDataClass.Reliable` |
 | High-rate replaceable state (position, aim, timer) | `GameDataClass.Latest` with a stable key per stream |
 | Fire-and-forget effects, per-tick samples | `GameDataClass.Volatile` |
-| Pre-encoded binary payloads (a negotiated non-JSON encoding) | `SendBinaryGameData` (always reliable) |
+| Pre-encoded binary payloads (a negotiated non-JSON encoding) | `SendBinaryGameData` (reliable; any class with compact game data) |
 
 ```csharp
 using System.Text;
@@ -158,14 +200,18 @@ sent = client.SendGameData(new GameDataMessage(
     GameDataClass.Latest,
     key: 42));
 
-// Binary game data — always reliable; requires a negotiated v3
-// connection with a non-JSON game-data encoding.
+// Binary game data — requires a negotiated v3 connection with a
+// non-JSON game-data encoding. Reliable by default; the latest and
+// volatile classes need compact game data.
 sent = client.SendBinaryGameData(payload);
+sent = client.SendBinaryGameData(payload, GameDataClass.Latest, key: 42);
 if (!sent.Accepted)
 {
     // sent.Refusal is AdmissionError.ProtocolUnsupported (v3 was not
-    // negotiated) or AdmissionError.BinaryFormatNotNegotiated (the
-    // session negotiated the JSON encoding). Nothing reached the wire.
+    // negotiated), AdmissionError.BinaryFormatNotNegotiated (the
+    // session negotiated the JSON encoding), or
+    // AdmissionError.CompactGameDataNotNegotiated (a latest or volatile
+    // send without compact game data). Nothing reached the wire.
 }
 ```
 

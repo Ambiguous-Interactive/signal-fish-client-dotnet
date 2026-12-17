@@ -52,7 +52,10 @@ namespace SignalFish.Client.Polling
             get
             {
                 ClientSnapshot snapshot = _machine.CreateSnapshot();
-                return _deliveryGate.Quarantined ? snapshot.WithQuarantined() : snapshot;
+                return snapshot.WithDeliveryState(
+                    _deliveryGate.Quarantined,
+                    _deliveryGate.IsCompactGameDataNegotiated
+                );
             }
         }
 
@@ -213,10 +216,11 @@ namespace SignalFish.Client.Polling
             }
 
             /*
-                The requested encoding rides the wire: the gate resolves it
-                against ProtocolInfo's advertisement.
+                The requested encoding and capabilities ride the wire: the
+                gate resolves them against ProtocolInfo's advertisement.
             */
             _deliveryGate.NoteRequestedFormat(message.GameDataFormat);
+            _deliveryGate.NoteRequestedCapabilities(message.RequestedCapabilities);
             _sendBuffer.Reset();
             EnvelopeWriter.WriteAuthenticate(_sendBuffer, message);
             DispatchEncodedFrame();
@@ -356,14 +360,46 @@ namespace SignalFish.Client.Polling
         }
 
         /// <summary>
-        /// Relays one raw binary game-data payload to the other players
-        /// (player role, negotiated v3, non-JSON game-data encoding). The
-        /// payload rides the wire verbatim as one binary frame — binary
-        /// game data is always reliable and carries no class metadata.
+        /// Relays one reliable binary game-data payload to the other
+        /// players (player role, negotiated v3, non-JSON game-data
+        /// encoding). The payload rides the wire as one binary frame:
+        /// verbatim, or as a compact frame when the connection negotiated
+        /// <c>compact_game_data</c>.
         /// </summary>
         public CommandSend SendBinaryGameData(ReadOnlyMemory<byte> payload)
         {
-            if (!AdmitForSend(ClientCommand.SendBinaryGameData, out AdmissionError refusal))
+            return SendBinaryGameData(payload, GameDataClass.Reliable);
+        }
+
+        /// <summary>
+        /// Relays one classified binary game-data payload to the other
+        /// players. <see cref="GameDataClass.Reliable"/> works on every
+        /// binary connection; <see cref="GameDataClass.Latest"/> (with its
+        /// <paramref name="key"/>) and <see cref="GameDataClass.Volatile"/>
+        /// need a connection that negotiated <c>compact_game_data</c>
+        /// (<see cref="AdmissionError.CompactGameDataNotNegotiated"/>
+        /// otherwise), because only a compact frame has a class field.
+        /// </summary>
+        /// <param name="payload">The payload in the negotiated binary encoding.</param>
+        /// <param name="classification">The delivery class.</param>
+        /// <param name="key">The coalescing key (used by <see cref="GameDataClass.Latest"/> only).</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="classification"/> is not Reliable, Latest, or Volatile.
+        /// </exception>
+        public CommandSend SendBinaryGameData(
+            ReadOnlyMemory<byte> payload,
+            GameDataClass classification,
+            uint key = 0
+        )
+        {
+            DeliveryGate.RequireBinaryClass(classification);
+            if (
+                !AdmitForSend(
+                    ClientCommand.SendBinaryGameData,
+                    classification,
+                    out AdmissionError refusal
+                )
+            )
             {
                 return CommandSend.Refused(refusal);
             }
@@ -373,7 +409,15 @@ namespace SignalFish.Client.Polling
                 return CommandSend.Refused(AdmissionError.BinaryFormatNotNegotiated);
             }
 
-            DispatchBinaryFrame(payload);
+            if (
+                classification != GameDataClass.Reliable
+                && !_deliveryGate.IsCompactGameDataNegotiated
+            )
+            {
+                return CommandSend.Refused(AdmissionError.CompactGameDataNotNegotiated);
+            }
+
+            DispatchBinaryFrame(_deliveryGate.FrameBinaryGameData(payload, classification, key));
             return CommandSend.Admitted;
         }
 
@@ -551,9 +595,9 @@ namespace SignalFish.Client.Polling
         /// (no envelope: binary game data is the payload itself); the same
         /// dead-wire folding as an encoded frame.
         /// </summary>
-        private void DispatchBinaryFrame(ReadOnlyMemory<byte> payload)
+        private void DispatchBinaryFrame(byte[] wire)
         {
-            _ = SendFrameAsync(payload.ToArray(), binary: true);
+            _ = SendFrameAsync(wire, binary: true);
         }
 
         private void ProcessFrame(TransportFrame frame)

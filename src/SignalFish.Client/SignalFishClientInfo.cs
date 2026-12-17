@@ -23,6 +23,18 @@ namespace SignalFish.Client
         public const string V3WebSocketPath = "/v3/ws";
 
         /// <summary>
+        /// The <c>Authenticate.requested_capabilities</c> token that asks
+        /// for compact game-data frames (protocol v3 only). The capability
+        /// applies after <c>ProtocolInfo.capabilities</c> echoes it: game
+        /// data then arrives in compact binary frames, and binary sends
+        /// (which still need a negotiated non-JSON game-data format)
+        /// become compact frames and can use the latest and volatile
+        /// classes. Add it to <c>SignalFishClientOptions.RequestedCapabilities</c>
+        /// too, so a reconnect requests it again.
+        /// </summary>
+        public const string CompactGameDataCapability = "compact_game_data";
+
+        /// <summary>
         /// The version reported when the assembly carries no MinVer stamp
         /// (Unity and other engine consumers compile the mirrored source
         /// without the git tag pipeline).

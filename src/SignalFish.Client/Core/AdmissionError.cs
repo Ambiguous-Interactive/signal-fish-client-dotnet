@@ -78,5 +78,15 @@ namespace SignalFish.Client.Core
         /// signals from the current plan's generation.
         /// </summary>
         StaleSessionGeneration = 12,
+
+        /// <summary>
+        /// A latest or volatile binary game-data send was refused: the
+        /// connection did not negotiate compact game-data frames
+        /// (<c>compact_game_data</c>), and a legacy binary frame has no
+        /// class field. Send it as reliable binary data, or as JSON
+        /// <c>GameData</c> with the class. Checked after
+        /// <see cref="BinaryFormatNotNegotiated"/>.
+        /// </summary>
+        CompactGameDataNotNegotiated = 13,
     }
 }

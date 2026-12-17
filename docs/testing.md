@@ -209,7 +209,8 @@ the whole corpus (see [Benchmarks](benchmarks.md)).
 ### Fuzz lane
 
 `tests/SignalFish.Client.FuzzTests` (SharpFuzz) targets the JSON reader,
-the envelope writer, and the binary msgpack-frame path. Run it locally
+the envelope writer, the binary msgpack-frame path, and the compact
+game-data frame codec. Run it locally
 with `pwsh -NoProfile -File scripts/fuzz-codec.ps1`. CI runs the lane on a
 weekly schedule (`fuzz.yml`) — never on pull requests, to keep CI time
 flat — persists the corpus between runs, and uploads any crashing input as

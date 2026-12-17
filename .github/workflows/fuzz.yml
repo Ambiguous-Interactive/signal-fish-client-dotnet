@@ -2,7 +2,7 @@
 #
 # Never runs on pull requests: fuzzing is minutes-long by design, so PR CI
 # time stays flat. The gate is a clean run (reader + writer + msgpack-frame
-# targets, 10 min each); any crashing input fails the workflow and is
+# + compact-frame targets, 10 min each); any crashing input fails the workflow and is
 # uploaded as an artifact for triage. Inputs are persisted by the fuzz host
 # itself (the libfuzzer-dotnet parent exits on a dead child without writing
 # artifacts).
@@ -29,9 +29,9 @@ concurrency:
 
 jobs:
   fuzz:
-    name: Codec fuzz (reader + writer + msgpack-frame)
+    name: Codec fuzz (reader + writer + msgpack-frame + compact-frame)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       # Env indirection keeps the dispatch input out of the command line.
       SECONDS_PER_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.seconds_per_target || 600 }}

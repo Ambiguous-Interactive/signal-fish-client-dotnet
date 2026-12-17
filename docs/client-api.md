@@ -58,7 +58,7 @@ the options object after construction.
 | `protocolVersion` | `uint?` | `null` | Highest protocol version advertised on every automatic-reconnect `Authenticate`; `null` keeps the v2 floor. Mirror your explicit first `SendAuthenticate` here — a revived round advertising less would renegotiate down. See [Protocol Versioning](protocol-versioning.md). |
 | `supportedTransports` | `IReadOnlyList<string>?` | `null` | Data-path transport tokens advertised on reconnect handshakes; must include `"relay"` when set. |
 | `supportedTopologies` | `IReadOnlyList<string>?` | `null` | Session topology tokens advertised on reconnect handshakes. |
-| `requestedCapabilities` | `IReadOnlyList<string>?` | `null` | Additive capability tokens; unknown tokens are ignored by the server. |
+| `requestedCapabilities` | `IReadOnlyList<string>?` | `null` | Additive capability tokens sent on reconnect handshakes; unknown tokens are ignored by the server. Include `SignalFishClientInfo.CompactGameDataCapability` when your first `SendAuthenticate` requests compact game data. |
 | `violationPolicy` | `DeliveryViolationPolicy` | `DeliveryViolationPolicy.Quarantine` | Response to delivery-accountability violations (see [Delivery](delivery.md)). |
 | `gameDataFormat` | `string?` | `null` | Preferred game-data encoding token; `null` or `"json"` means the JSON text default. Binary sends (`SendBinaryGameData`) require a non-JSON encoding the server advertises. |
 
@@ -94,6 +94,7 @@ malformed token list fails fast instead of killing a reconnect round later.
 | `IsAuthority` | `bool` | This connection is the confirmed room authority. |
 | `NegotiatedProtocolVersion` | `uint?` | The server's cap-down echo; `null` before `ProtocolInfo` or on a v2 negotiation. |
 | `Quarantined` | `bool` | The quarantine policy is suppressing the room's game data after a delivery violation. |
+| `CompactGameData` | `bool` | The connection negotiated compact game-data frames (see [Delivery](delivery.md#compact-game-data)). |
 
 ## Lifecycle
 
@@ -129,7 +130,8 @@ never wedges a fence.
 | `SendLeaveRoom()` | — | `RoomLeft` |
 | `SendLeaveSpectator()` | — | `SpectatorLeft` |
 | `SendGameData(in GameDataMessage)` | Verbatim JSON payload + optional v3 class | relayed to peers (`GameData` events) |
-| `SendBinaryGameData(ReadOnlyMemory<byte> payload)` | One raw binary frame, verbatim | relayed as reliable game data |
+| `SendBinaryGameData(ReadOnlyMemory<byte> payload)` | One binary payload, verbatim | relayed as reliable game data |
+| `SendBinaryGameData(ReadOnlyMemory<byte> payload, GameDataClass classification, uint key = 0)` | One binary payload with a v3 class (`key` applies to `Latest`) | relayed as classified game data; `Latest` and `Volatile` need compact game data |
 | `SendSignal(in SignalMessage)` | Opaque WebRTC signal for one plan peer | `Signal` on the recipient |
 | `SendTransportStatus(in TransportStatusMessage)` | Local data-path state | `PeerTransportStatus` fan-out |
 | `SendProvideConnectionInfo(in ProvideConnectionInfoMessage)` | Self-declared engine connection info | repeated to peers (the raw material a `host` + `direct` plan is projected from) |
@@ -162,7 +164,9 @@ Notes:
   the session ends while waiting, the verdict is `NotConnected`.
 - `SendBinaryGameData` and `SendSignal` are negotiated-v3 sends: the first
   requires a non-JSON game-data encoding (`BinaryFormatNotNegotiated`
-  otherwise), the second requires a live `SessionPlan` targeting a plan peer
+  otherwise) and, for the `Latest` and `Volatile` classes, compact game
+  data (`CompactGameDataNotNegotiated` otherwise; see
+  [Delivery](delivery.md#compact-game-data)), the second requires a live `SessionPlan` targeting a plan peer
   (`SessionPlanUnavailable` / `StaleSessionGeneration` otherwise). See
   [Protocol Versioning](protocol-versioning.md).
 

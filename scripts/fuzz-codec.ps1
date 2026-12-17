@@ -1,16 +1,18 @@
 <#
 .SYNOPSIS
     Runs the codec fuzz lane (PLAN.md M1.5): envelope-reader totality,
-    writer roundtrip, and msgpack-frame (binary game-data decode) targets,
-    coverage-guided via SharpFuzz + libfuzzer-dotnet.
+    writer roundtrip, msgpack-frame (binary game-data decode), and
+    compact-frame (compact game-data decode) targets, coverage-guided via
+    SharpFuzz + libfuzzer-dotnet.
 
 .DESCRIPTION
     Publishes tests/SignalFish.Client.FuzzTests, instruments the library
     assemblies with SharpFuzz, and drives each selected target with the
     libfuzzer-dotnet driver. The reader target is seeded with the golden
-    wire fixtures (tests/Golden/*.jsonl); the msgpack-frame target is
-    seeded with the committed corpus (tests/SignalFish.Client.FuzzTests/
-    Corpus/msgpack-frame). Any escaping exception or failed invariant
+    wire fixtures (tests/Golden/*.jsonl); the msgpack-frame and
+    compact-frame targets are seeded with their committed corpora
+    (tests/SignalFish.Client.FuzzTests/Corpus/<target>). Any escaping
+    exception or failed invariant
     crashes the driver, which fails the script and leaves the
     crashing input in .fuzz/crashes.
 
@@ -38,7 +40,7 @@
 [CmdletBinding()]
 param(
     # Which fuzz target to run: one lane, or all of them.
-    [ValidateSet('reader', 'writer', 'msgpack-frame', 'all')]
+    [ValidateSet('reader', 'writer', 'msgpack-frame', 'compact-frame', 'all')]
     [string]$Target = 'all',
 
     # Wall-clock fuzzing budget per target, in seconds. Capped so all
@@ -185,8 +187,9 @@ New-Item -ItemType Directory -Force -Path $artifactsDir | Out-Null
 
 # Seed the reader corpus with the golden wire fixtures; the writer corpus
 # cold-starts (its inputs are driver-derived message recipes, not JSON);
-# the msgpack-frame corpus starts from the committed, unit-pinned seeds.
-foreach ($name in @('reader', 'writer', 'msgpack-frame'))
+# the msgpack-frame and compact-frame corpora start from the committed,
+# unit-pinned seeds.
+foreach ($name in @('reader', 'writer', 'msgpack-frame', 'compact-frame'))
 {
     New-Item -ItemType Directory -Force -Path (Join-Path $corpusRoot $name) | Out-Null
 }
@@ -204,18 +207,21 @@ Get-ChildItem (Join-Path $RepoRoot 'tests/Golden') -Filter '*.jsonl' | ForEach-O
 
 Write-Host "Seeded reader corpus with $index golden frames"
 
-$msgpackSeeds = Join-Path $RepoRoot 'tests/SignalFish.Client.FuzzTests/Corpus/msgpack-frame'
-$msgpackCount = 0
-Get-ChildItem $msgpackSeeds -Filter '*.bin' | ForEach-Object {
-    $msgpackCount++
-    Copy-Item $_.FullName (Join-Path $corpusRoot "msgpack-frame/$($_.Name)")
-}
+foreach ($seeded in @('msgpack-frame', 'compact-frame'))
+{
+    $seedDir = Join-Path $RepoRoot "tests/SignalFish.Client.FuzzTests/Corpus/$seeded"
+    $seedCount = 0
+    Get-ChildItem $seedDir -Filter '*.bin' | ForEach-Object {
+        $seedCount++
+        Copy-Item $_.FullName (Join-Path $corpusRoot "$seeded/$($_.Name)")
+    }
 
-Write-Host "Seeded msgpack-frame corpus with $msgpackCount committed frames"
+    Write-Host "Seeded $seeded corpus with $seedCount committed frames"
+}
 
 # ---- Fuzz ------------------------------------------------------------------
 
-$allTargets = @('reader', 'writer', 'msgpack-frame')
+$allTargets = @('reader', 'writer', 'msgpack-frame', 'compact-frame')
 $selected = if ($Target -eq 'all') { $allTargets } else { , $Target }
 foreach ($name in $selected)
 {

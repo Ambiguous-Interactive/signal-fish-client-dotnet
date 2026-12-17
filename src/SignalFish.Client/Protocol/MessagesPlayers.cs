@@ -34,6 +34,13 @@ namespace SignalFish.Client.Protocol
         /// <summary>Gets the player's next-sequence baseline (null when the frame omits it).</summary>
         public ulong? Seq { get; }
 
+        /// <summary>
+        /// Gets the room index that names this incarnation in compact
+        /// game-data frames. Only a connection that negotiated
+        /// <c>compact_game_data</c> receives it; null otherwise.
+        /// </summary>
+        public uint? SenderIndex { get; }
+
         /// <summary>Initializes a new <see cref="PlayerInfo"/> value.</summary>
         public PlayerInfo(
             Guid id,
@@ -44,6 +51,19 @@ namespace SignalFish.Client.Protocol
             uint? epoch = null,
             ulong? seq = null
         )
+            : this(id, name, isAuthority, isReady, connectedAt, epoch, seq, senderIndex: null) { }
+
+        /// <summary>Initializes a new <see cref="PlayerInfo"/> value with its compact sender index.</summary>
+        public PlayerInfo(
+            Guid id,
+            string name,
+            bool isAuthority,
+            bool isReady,
+            string? connectedAt,
+            uint? epoch,
+            ulong? seq,
+            uint? senderIndex
+        )
         {
             Id = id;
             Name = name;
@@ -52,6 +72,7 @@ namespace SignalFish.Client.Protocol
             ConnectedAt = connectedAt;
             Epoch = epoch;
             Seq = seq;
+            SenderIndex = senderIndex;
         }
 
         /// <inheritdoc />
@@ -62,7 +83,8 @@ namespace SignalFish.Client.Protocol
             && IsReady == other.IsReady
             && AuthenticateMessage.NullableStringEquals(ConnectedAt, other.ConnectedAt)
             && Epoch == other.Epoch
-            && Seq == other.Seq;
+            && Seq == other.Seq
+            && SenderIndex == other.SenderIndex;
 
         /// <inheritdoc />
         public override bool Equals(object? obj) => obj is PlayerInfo other && Equals(other);
@@ -78,6 +100,7 @@ namespace SignalFish.Client.Protocol
             hash.Add(ConnectedAt);
             hash.Add(Epoch);
             hash.Add(Seq);
+            hash.Add(SenderIndex);
             return hash.ToHashCode();
         }
 
@@ -138,12 +161,14 @@ namespace SignalFish.Client.Protocol
             string? connectedAt = null;
             uint? epoch = null;
             ulong? seq = null;
+            uint? senderIndex = null;
             bool idSeen = false;
             bool authoritySeen = false;
             bool readySeen = false;
             bool connectedAtSeen = false;
             bool epochSeen = false;
             bool seqSeen = false;
+            bool senderIndexSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -246,6 +271,27 @@ namespace SignalFish.Client.Protocol
                         seq = seqValue;
                     }
                 }
+                else if (scanner.KeyIs(keyRaw, "sender_index"))
+                {
+                    if (senderIndexSeen)
+                    {
+                        return false;
+                    }
+
+                    senderIndexSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        senderIndex = null;
+                    }
+                    else if (!scanner.TryReadUInt32(valueRaw, out uint indexValue))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        senderIndex = indexValue;
+                    }
+                }
 
                 state = scanner.EndMember();
             }
@@ -261,7 +307,16 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            player = new PlayerInfo(id, name, isAuthority, isReady, connectedAt, epoch, seq);
+            player = new PlayerInfo(
+                id,
+                name,
+                isAuthority,
+                isReady,
+                connectedAt,
+                epoch,
+                seq,
+                senderIndex
+            );
             return true;
         }
 
@@ -885,25 +940,44 @@ namespace SignalFish.Client.Protocol
         /// </summary>
         public PlayerInfo? Player { get; }
 
+        /// <summary>
+        /// Gets the room index of the new incarnation in compact game-data
+        /// frames. Only a connection that negotiated
+        /// <c>compact_game_data</c> receives it; null otherwise.
+        /// </summary>
+        public uint? SenderIndex { get; }
+
         /// <summary>Initializes a new <see cref="PlayerReconnectedMessage"/> payload.</summary>
         public PlayerReconnectedMessage(Guid playerId, uint? epoch = null)
-        {
-            PlayerId = playerId;
-            Epoch = epoch;
-            Player = null;
-        }
+            : this(playerId, epoch, player: null, senderIndex: null) { }
 
         /// <summary>Initializes a payload with the optional current player metadata.</summary>
         public PlayerReconnectedMessage(Guid playerId, uint? epoch, PlayerInfo? player)
+            : this(playerId, epoch, player, senderIndex: null) { }
+
+        /// <summary>
+        /// Initializes a payload with the optional current player metadata
+        /// and the compact sender index of the new incarnation.
+        /// </summary>
+        public PlayerReconnectedMessage(
+            Guid playerId,
+            uint? epoch,
+            PlayerInfo? player,
+            uint? senderIndex
+        )
         {
             PlayerId = playerId;
             Epoch = epoch;
             Player = player;
+            SenderIndex = senderIndex;
         }
 
         /// <inheritdoc />
         public bool Equals(PlayerReconnectedMessage other) =>
-            PlayerId == other.PlayerId && Epoch == other.Epoch && Player == other.Player;
+            PlayerId == other.PlayerId
+            && Epoch == other.Epoch
+            && Player == other.Player
+            && SenderIndex == other.SenderIndex;
 
         /// <inheritdoc />
         public override bool Equals(object? obj) =>
@@ -916,6 +990,7 @@ namespace SignalFish.Client.Protocol
             hash.Add(PlayerId);
             hash.Add(Epoch);
             hash.Add(Player);
+            hash.Add(SenderIndex);
             return hash.ToHashCode();
         }
 
@@ -950,9 +1025,11 @@ namespace SignalFish.Client.Protocol
             Guid playerId = default;
             uint? epoch = null;
             PlayerInfo? player = null;
+            uint? senderIndex = null;
             bool playerIdSeen = false;
             bool epochSeen = false;
             bool metadataSeen = false;
+            bool senderIndexSeen = false;
 
             while (state == JsonMemberState.Member)
             {
@@ -1019,6 +1096,27 @@ namespace SignalFish.Client.Protocol
                         player = decoded;
                     }
                 }
+                else if (scanner.KeyIs(keyRaw, "sender_index"))
+                {
+                    if (senderIndexSeen)
+                    {
+                        return false;
+                    }
+
+                    senderIndexSeen = true;
+                    if (scanner.TryReadNull(valueRaw))
+                    {
+                        senderIndex = null;
+                    }
+                    else if (!scanner.TryReadUInt32(valueRaw, out uint indexValue))
+                    {
+                        return false;
+                    }
+                    else
+                    {
+                        senderIndex = indexValue;
+                    }
+                }
 
                 state = scanner.EndMember();
             }
@@ -1028,7 +1126,7 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            message = new PlayerReconnectedMessage(playerId, epoch, player);
+            message = new PlayerReconnectedMessage(playerId, epoch, player, senderIndex);
             return true;
         }
     }

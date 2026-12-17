@@ -30,9 +30,37 @@ changes (CI, tests, tooling, docs) are not listed.
   users resolve them by name (`com.ambiguous-interactive.signalfish`,
   plus the adapters) from the package manager UI instead of
   hand-downloading tarballs.
+- Compact game-data frames (server `compact_game_data` capability,
+  protocol v3). List `SignalFishClientInfo.CompactGameDataCapability`
+  in `AuthenticateMessage(requestedCapabilities: ...)`, and in
+  `SignalFishClientOptions(requestedCapabilities: ...)` so automatic
+  reconnects ask again. When `ProtocolInfo` echoes it, relayed game
+  data arrives in compact binary frames (a one-byte header and varints
+  instead of the JSON or MessagePack envelope) and surfaces as the
+  usual `GameData` event, and binary sends go out as compact frames.
+  `ClientSnapshot.CompactGameData` reports the outcome;
+  `PlayerInfo.SenderIndex` and `PlayerReconnectedMessage.SenderIndex`
+  carry the sender indexes. A malformed frame surfaces as
+  `DecodeFailed` with the new `DecodeError.RefusedHeader` or
+  `DecodeError.InvalidVarint`; an unknown or retired sender index, an
+  unexpected frame shape or encoding, a roster message without a valid
+  index, or an echo the client did not request is a
+  `ProtocolViolation`. Frames that use game-data codecs (the header's
+  `X` bit) are refused: this release does not negotiate codecs. (#173)
+- `SendBinaryGameData(payload, classification, key)` on both clients
+  sends classified binary game data. The latest and volatile classes
+  need compact game data; without it they are refused with the new
+  `AdmissionError.CompactGameDataNotNegotiated`, and
+  `SendBinaryGameData(payload)` stays reliable. (#173)
 
 ### Changed
 
+- Code that switches over `DecodeError` or `AdmissionError` sees the
+  new members (`RefusedHeader`, `InvalidVarint`,
+  `CompactGameDataNotNegotiated`); add cases for them or keep a
+  default branch. Equality of `PlayerInfo`, `PlayerReconnectedMessage`,
+  and `ClientSnapshot` now includes the new sender-index and
+  compact-game-data fields. (#173)
 - The UPM tarballs now follow the npm pack layout (entries root at
   `package/`), the shape Unity's tarball installer requires. Tarballs
   from earlier releases (entries at `./`) keep working everywhere
@@ -41,6 +69,10 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- On the async client, a `SendAuthenticate` refused with
+  `SendBufferFull` no longer replaces the game-data format (and
+  capabilities) that the already queued handshake requested, so the
+  negotiation follows the handshake that reaches the wire. (#173)
 - `PlayerReconnected` now carries the server's optional current
   `PlayerInfo` metadata (`PollEvent.PlayerReconnected.Player`), so
   observers replace a returning member's stale name, readiness, and

@@ -1361,6 +1361,21 @@ namespace SignalFish.Client.V3
             return false;
         }
 
+        /// <summary>
+        /// Whether a departed incarnation's terminal watermark is still
+        /// held (its frames and gaps have not yet covered <c>final_seq</c>).
+        /// </summary>
+        internal bool HoldsDeparted(Guid playerId, uint epoch)
+        {
+            return _departedSenders.ContainsKey((playerId, epoch));
+        }
+
+        /// <summary>Whether any incarnation of this sender is still tracked.</summary>
+        internal bool TracksSender(Guid playerId)
+        {
+            return _senders.ContainsKey(playerId);
+        }
+
         private bool NoteEpoch(
             Guid playerId,
             uint? epoch,
