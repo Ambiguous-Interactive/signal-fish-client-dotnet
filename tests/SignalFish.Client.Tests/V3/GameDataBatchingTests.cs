@@ -446,14 +446,27 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(client.IsConnected, Is.False);
             clock.Advance(100);
             client.Poll();
-            Assert.That(client.FlushGameData().Accepted, Is.True);
+
+            // The end dropped the held message: a flush is refused first, as every send is.
+            Assert.That(client.FlushGameData().Refusal, Is.EqualTo(AdmissionError.NotConnected));
             Assert.That(transport.SentBinary, Is.Empty);
 
             (SignalFishPollingClient disposed, FakeTransport disposedTransport) =
                 await PollingAsync(GameDataBatching.PerTick);
             Assert.That(disposed.SendBinaryGameData(Message(0, 100)).Accepted, Is.True);
             await disposed.DisposeAsync();
+            Assert.That(disposed.FlushGameData().Refusal, Is.EqualTo(AdmissionError.NotConnected));
             Assert.That(disposedTransport.SentBinary, Is.Empty);
+
+            SignalFishPollingClient unconnected = new SignalFishPollingClient(
+                new FakeTransport(),
+                new VirtualClock(),
+                new PollingClientOptions().WithGameDataBatching(GameDataBatching.PerTick)
+            );
+            Assert.That(
+                unconnected.FlushGameData().Refusal,
+                Is.EqualTo(AdmissionError.NotConnected)
+            );
         }
 
         /*
@@ -536,6 +549,54 @@ namespace SignalFish.Client.Tests.V3
                 Decode(transport.SentBinary),
                 Is.EqualTo(new[] { Message(0, 100), Message(1, 100), Message(2, 100) })
             );
+        }
+
+        [Test]
+        public async Task TheAsyncFlushIsRefusedFirstWithoutALiveConnection()
+        {
+            SignalFishClient unconnected = new SignalFishClient(
+                new FakeTransport(),
+                new VirtualClock(),
+                new SignalFishClientOptions().WithGameDataBatching(GameDataBatching.PerTick)
+            );
+            Assert.That(
+                unconnected.FlushGameData().Refusal,
+                Is.EqualTo(AdmissionError.NotConnected),
+                "never connected, and nothing held"
+            );
+            await unconnected.DisposeAsync();
+
+            (SignalFishClient client, FakeTransport transport) = await AsyncClientAsync(
+                GameDataBatching.PerTick
+            );
+
+            // Stall the wire, so that the next commands wait in the queue.
+            TaskCompletionSource<bool> wire = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            transport.HoldSendsUntil(wire);
+            int text = transport.SentIsText.Count - transport.SentBinary.Count;
+            Assert.That(client.SendPlayerReady().Accepted, Is.True);
+            using CancellationTokenSource deadline = new CancellationTokenSource(
+                TimeSpan.FromSeconds(60)
+            );
+            Assert.That(await transport.WaitSentTextAsync(text + 1, deadline.Token), Is.True);
+
+            // A held send, then another command: on a live connection, a flush has no work.
+            Assert.That(client.SendBinaryGameData(Message(0, 100)).Accepted, Is.True);
+            Assert.That(client.SendPlayerReady().Accepted, Is.True);
+
+            // The connection ends before the driver takes them: they are dropped, and a flush is refused.
+            transport.FailHeldSends(4003);
+            PollEvent next = await NextAsync(client);
+            while (next.Kind != PollEventKind.Disconnected)
+            {
+                next = await NextAsync(client);
+            }
+
+            Assert.That(client.FlushGameData().Refusal, Is.EqualTo(AdmissionError.NotConnected));
+            Assert.That(transport.SentBinary, Is.Empty);
+            await client.DisposeAsync();
         }
 
         [Test]

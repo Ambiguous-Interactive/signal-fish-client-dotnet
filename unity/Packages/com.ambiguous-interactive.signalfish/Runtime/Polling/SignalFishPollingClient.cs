@@ -476,17 +476,21 @@ namespace SignalFish.Client.Polling
         /// <see cref="PollingClientOptions.GameDataBatching"/>). Every
         /// <see cref="Poll"/> already flushes a per-tick batch; with a
         /// window, this sends the held messages without waiting for the
-        /// window. Nothing is sent when no message is held. Always
-        /// admitted.
+        /// window. Nothing is sent when no message is held. Refused with
+        /// <see cref="AdmissionError.NotConnected"/> when the client has
+        /// no live connection (never connected, or ended), also when no
+        /// message is held: the held messages are dropped with the
+        /// connection.
         /// </summary>
         public CommandSend FlushGameData()
         {
-            if (!_terminal)
+            if (!_connectCalled || _terminal)
             {
-                _batcher.Flush(_deliveryGate, _batchFrames);
-                DispatchBatchFrames();
+                return CommandSend.Refused(AdmissionError.NotConnected);
             }
 
+            _batcher.Flush(_deliveryGate, _batchFrames);
+            DispatchBatchFrames();
             return CommandSend.Admitted;
         }
 

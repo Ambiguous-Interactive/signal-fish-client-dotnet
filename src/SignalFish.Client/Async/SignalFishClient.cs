@@ -559,13 +559,16 @@ namespace SignalFish.Client.Async
         /// async client has no tick of its own, so call it at the end of
         /// each tick in per-tick mode; with a window, it sends the held
         /// messages without waiting for the window. The request is queued
-        /// behind the sends before it and flushes exactly those. Nothing is
-        /// queued when no send that batching may hold was queued since the
-        /// last flush (batching off included). Fails fast with
+        /// behind the sends before it and flushes exactly those. Refused
+        /// first with <see cref="AdmissionError.NotConnected"/> when the
+        /// client has no live connection (never connected, ended, or
+        /// severed during a reconnect), also when no message is held: the
+        /// held messages are dropped with the connection. On a live
+        /// connection, nothing is queued when no send that batching may
+        /// hold was queued since the last flush or the last other command
+        /// (batching off included), and the call fails fast with
         /// <see cref="AdmissionError.SendBufferFull"/> when the command
-        /// queue is full, and with <see cref="AdmissionError.NotConnected"/>
-        /// when the connection ended with messages held (they are dropped
-        /// with it).
+        /// queue is full.
         /// </summary>
         /// <exception cref="ObjectDisposedException">The client was disposed.</exception>
         public CommandSend FlushGameData()
@@ -573,14 +576,14 @@ namespace SignalFish.Client.Async
             lock (_gate)
             {
                 ThrowIfDisposed();
+                if (!_connectCalled || _terminal || _severed)
+                {
+                    return CommandSend.Refused(AdmissionError.NotConnected);
+                }
+
                 if (!_gameDataFlushWanted)
                 {
                     return CommandSend.Admitted;
-                }
-
-                if (_terminal || _severed)
-                {
-                    return CommandSend.Refused(AdmissionError.NotConnected);
                 }
 
                 if (!TryQueue(QueuedFrame.FlushRequest()))
