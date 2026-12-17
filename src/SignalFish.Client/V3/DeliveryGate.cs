@@ -94,6 +94,21 @@ namespace SignalFish.Client.V3
         /// </summary>
         internal int CodecDecodeCap => _codecDecodeCap;
 
+        /// <summary>
+        /// Gets the largest payload that may use the <c>zstd_stream</c>
+        /// codec (see <see cref="GameDataCodecs.CodecBodyLimit"/>): from
+        /// the server's payload cap for the format
+        /// (<c>ProtocolInfo.game_data_limits</c>, else 64 KiB), or the
+        /// client's own outbound frame cap when that is smaller.
+        /// </summary>
+        internal int CodecBodyLimit =>
+            GameDataCodecs.CodecBodyLimit(
+                Math.Min(
+                    _serverPayloadCap ?? GameDataCodecs.DefaultServerPayloadCap,
+                    _clientFrameCap
+                )
+            );
+
         /// <summary>Gets the connection's codec state (tests and the frame pipeline).</summary>
         internal GameDataCodecs Codecs => _codecs;
 
@@ -112,6 +127,8 @@ namespace SignalFish.Client.V3
         private readonly GameDataCodecs _codecs = new GameDataCodecs();
         private bool _codecsRequested;
         private int _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
+        private int? _serverPayloadCap;
+        private int _clientFrameCap = int.MaxValue;
 
         /// <summary>Initializes the gate with the configured policy (default quarantine).</summary>
         internal DeliveryGate(DeliveryViolationPolicy policy)
@@ -268,10 +285,7 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
-        /// The full <c>ProtocolInfo</c> feed: as above, plus the
-        /// <c>game_data_codecs</c> negotiation (the echo must answer this
-        /// connection's request, ride <c>compact_game_data</c>, and list a
-        /// non-empty accepted set) and the codec decode cap.
+        /// As below, without <c>game_data_limits</c>.
         /// </summary>
         internal bool OnProtocolInfo(
             uint? negotiatedProtocolVersion,
@@ -279,6 +293,34 @@ namespace SignalFish.Client.V3
             IReadOnlyList<string>? capabilities,
             GameDataCodecSet? gameDataCodecs,
             uint? maxOutboundMessageSize,
+            out string? refusal
+        )
+        {
+            return OnProtocolInfo(
+                negotiatedProtocolVersion,
+                gameDataFormats,
+                capabilities,
+                gameDataCodecs,
+                maxOutboundMessageSize,
+                null,
+                out refusal
+            );
+        }
+
+        /// <summary>
+        /// The full <c>ProtocolInfo</c> feed: as above, plus the
+        /// <c>game_data_codecs</c> negotiation (the echo must answer this
+        /// connection's request, ride <c>compact_game_data</c>, and list a
+        /// non-empty accepted set), the codec decode cap, and the
+        /// server's payload cap for the effective format.
+        /// </summary>
+        internal bool OnProtocolInfo(
+            uint? negotiatedProtocolVersion,
+            IReadOnlyList<string>? gameDataFormats,
+            IReadOnlyList<string>? capabilities,
+            GameDataCodecSet? gameDataCodecs,
+            uint? maxOutboundMessageSize,
+            IReadOnlyList<GameDataLimit>? gameDataLimits,
             out string? refusal
         )
         {
@@ -357,6 +399,7 @@ namespace SignalFish.Client.V3
             _codecDecodeCap = maxOutboundMessageSize.HasValue
                 ? (int)Math.Min(maxOutboundMessageSize.GetValueOrDefault(), int.MaxValue)
                 : GameDataCodecs.DefaultDecodeCap;
+            _serverPayloadCap = PayloadCapOf(gameDataLimits, _negotiatedFormat);
             if (!accepted.IsEmpty)
             {
                 _codecs.Negotiate(accepted);
@@ -495,6 +538,7 @@ namespace SignalFish.Client.V3
                     payload.Span,
                     classification,
                     _codecDecodeCap,
+                    CodecBodyLimit,
                     out CompactCodecSection section,
                     out byte[] body
                 )
@@ -634,6 +678,17 @@ namespace SignalFish.Client.V3
             _codecsRequested = false;
             _codecs.ClearConnection();
             _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
+            _serverPayloadCap = null;
+        }
+
+        /// <summary>
+        /// Sets the client's own outbound frame cap (the transport's
+        /// limit), when the transport names one: a <c>zstd_stream</c>
+        /// frame stays within it as it stays within the server's cap.
+        /// </summary>
+        internal void SetClientFrameCap(int cap)
+        {
+            _clientFrameCap = cap;
         }
 
         /// <summary>
@@ -1050,6 +1105,32 @@ namespace SignalFish.Client.V3
         /// the canonical negotiation order; the request survives only
         /// when the server advertises it.
         /// </summary>
+        /// <summary>
+        /// The <c>game_data_limits</c> cap of <paramref name="format"/>,
+        /// or null when the server names none.
+        /// </summary>
+        private static int? PayloadCapOf(
+            IReadOnlyList<GameDataLimit>? limits,
+            GameDataFormatToken format
+        )
+        {
+            if (limits is null)
+            {
+                return null;
+            }
+
+            string token = BinaryGameDataFrame.WireToken(format);
+            for (int i = 0; i < limits.Count; i++)
+            {
+                if (limits[i].Encoding == token)
+                {
+                    return (int)Math.Min(limits[i].MaxBytes, int.MaxValue);
+                }
+            }
+
+            return null;
+        }
+
         private bool ResolveFormatNegotiation(
             IReadOnlyList<string>? gameDataFormats,
             out string? refusal

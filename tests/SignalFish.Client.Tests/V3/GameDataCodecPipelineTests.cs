@@ -180,6 +180,41 @@ namespace SignalFish.Client.Tests.V3
             Assert.That(gate.CodecDecodeCap, Is.EqualTo(GameDataCodecs.DefaultDecodeCap));
         }
 
+        [Test]
+        public void TheStreamBodyLimitFollowsTheServerAndClientCaps()
+        {
+            using DeliveryGate gate = RequestingGate();
+            Assert.That(gate.CodecBodyLimit, Is.EqualTo(65152), "64 KiB without a server cap");
+            GameDataLimit[] limits =
+            {
+                new GameDataLimit("json", 1024),
+                new GameDataLimit("message_pack", 2048),
+            };
+            Assert.That(
+                gate.OnProtocolInfo(
+                    3,
+                    CanonicalFormats,
+                    CodecEcho,
+                    GameDataCodecSet.All,
+                    65536,
+                    limits,
+                    out string? refusal
+                ),
+                Is.True,
+                refusal
+            );
+            Assert.That(gate.CodecBodyLimit, Is.EqualTo(2048 - (8 + 128)), "the format's entry");
+            gate.SetClientFrameCap(1000);
+            Assert.That(gate.CodecBodyLimit, Is.EqualTo(1000 - (3 + 128)), "the smaller cap");
+            gate.SetClientFrameCap(int.MaxValue);
+            gate.ObserveTerminal();
+            Assert.That(
+                gate.CodecBodyLimit,
+                Is.EqualTo(65152),
+                "the connection's cap ends with it"
+            );
+        }
+
         [TestCase(
             "unrequested",
             "lifecycle violation: ProtocolInfo enabled unrequested game_data_codecs"
@@ -832,6 +867,45 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public async Task PollingClientKeepsANearLimitIncompressibleSendWithinTheFrameCap()
+        {
+            (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
+                new PollingClientOptions()
+            );
+            transport.OutboundCapBytes = WebSocketTransport.DefaultOutboundCapBytes;
+            Assert.That(client.SendBinaryGameData(Repetitive(100)).Accepted, Is.True);
+            Assert.That(Header(transport.SentBinary[0]), Is.EqualTo("8430"));
+
+            // Without codecs, this payload fits the 64 KiB cap exactly; a stream body would not.
+            byte[] payload = Noise(65535);
+            Assert.That(client.SendBinaryGameData(payload).Accepted, Is.True);
+            Assert.That(client.SendBinaryGameData(Repetitive(100)).Accepted, Is.True);
+            for (int poll = 0; poll < 3; poll++)
+            {
+                client.Poll();
+                foreach (PollEvent pollEvent in Drain(client))
+                {
+                    Assert.That(
+                        pollEvent.Kind,
+                        Is.Not.EqualTo(PollEventKind.Disconnected),
+                        pollEvent.Diagnostic
+                    );
+                }
+            }
+
+            Assert.That(transport.IsConnected, Is.True);
+            Assert.That(transport.SentBinary, Has.Count.EqualTo(3));
+            Assert.That(transport.SentBinary[1], Has.Length.EqualTo(65536));
+            Assert.That(Header(transport.SentBinary[1]), Is.EqualTo("04"));
+            Assert.That(transport.SentBinary[1].AsSpan(1).SequenceEqual(payload), Is.True);
+            Assert.That(
+                Header(transport.SentBinary[2]),
+                Is.EqualTo("8430"),
+                "the stream resets after a reliable send that skipped it"
+            );
+        }
+
+        [Test]
         public async Task PollingClientSurfacesABatchInOrderAcrossPolls()
         {
             (SignalFishPollingClient client, FakeTransport transport) = await CodecPollingAsync(
@@ -1286,6 +1360,22 @@ namespace SignalFish.Client.Tests.V3
             for (int i = 0; i < length; i++)
             {
                 payload[i] = pattern[i % pattern.Length];
+            }
+
+            return payload;
+        }
+
+        /// <summary>A payload of <paramref name="length"/> bytes that zstd cannot shrink.</summary>
+        private static byte[] Noise(int length)
+        {
+            uint state = 0x2545_f491;
+            byte[] payload = new byte[length];
+            for (int i = 0; i < length; i++)
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                payload[i] = (byte)state;
             }
 
             return payload;

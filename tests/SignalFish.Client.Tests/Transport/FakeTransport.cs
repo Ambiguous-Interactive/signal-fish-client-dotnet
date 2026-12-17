@@ -79,6 +79,13 @@ namespace SignalFish.Client.Tests.Transport
             }
         }
 
+        /// <summary>
+        /// Gets or sets the outbound frame cap: a larger frame throws, as
+        /// <see cref="WebSocketTransport"/> throws, and never reaches the
+        /// wire. No cap by default.
+        /// </summary>
+        public int OutboundCapBytes { get; set; } = int.MaxValue;
+
         private readonly object _gate = new object();
         private readonly Queue<TransportFrame> _incoming = new Queue<TransportFrame>();
         private readonly List<byte[]> _sent = new List<byte[]>();
@@ -369,6 +376,15 @@ namespace SignalFish.Client.Tests.Transport
             {
                 throw new TransportClosedException(
                     new TransportClose(Volatile.Read(ref _closeCode))
+                );
+            }
+
+            if (frame.Length > OutboundCapBytes)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(frame),
+                    frame.Length,
+                    "Frame exceeds the outbound cap."
                 );
             }
 

@@ -145,6 +145,14 @@ Sending (`SendBinaryGameData`):
   payload of 64 bytes or more uses `zstd`. A `zstd` body that does not
   shrink the payload, and any payload above the decode cap, go out
   plain.
+- A stream body can be larger than its payload, so a payload above the
+  codec body limit does not use `zstd_stream`. The limit is
+  `cap - (cap / 256 + 128)` bytes (65,152 bytes for 64 KiB). The `cap`
+  is the server's `ProtocolInfo.GameDataLimits` entry for the format
+  (64 KiB when there is none), or the `WebSocketTransport` outbound cap
+  when that is smaller. Such a payload goes as `zstd` when that shrinks
+  it, else plain, and the next stream frame is a reset. A payload that
+  fits the frame cap without a codec thus fits it with one.
 - The stream starts over (a reset) when the client joins a room, when
   a new member joins, when the server relays another member's resync
   request, and after a server `Error`.

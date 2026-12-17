@@ -61,7 +61,9 @@ changes (CI, tests, tooling, docs) are not listed.
   fails to decode surfaces as `DecodeFailed` with the new
   `DecodeError.CodecBody`, and a broken stream recovers through
   `GameDataCodecResync`. `SendBinaryGameData` compresses when every
-  other room member can decode the codec. `PlayerInfo` gains
+  other room member can decode the codec; a payload above the codec body
+  limit (from `ProtocolInfo.GameDataLimits`, else 64 KiB) does not use
+  the stream, so a codec never pushes a frame past the cap. `PlayerInfo` gains
   `GameDataCodecs` and `GameDataFormat`; `SpectatorInfo` gains
   `SenderIndex`, `GameDataCodecs`, and `GameDataFormat`. See the
   Delivery guide. (#174)

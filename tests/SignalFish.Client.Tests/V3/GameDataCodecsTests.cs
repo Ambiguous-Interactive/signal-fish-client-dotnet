@@ -20,6 +20,7 @@ namespace SignalFish.Client.Tests.V3
     {
         private const int Own = 1;
         private const int Cap = 4096;
+        private const int BodyLimit = 65536 - ((65536 / 256) + 128);
         private static readonly string[] CompactAndCodecs =
         {
             "compact_game_data",
@@ -230,6 +231,45 @@ namespace SignalFish.Client.Tests.V3
             );
             Assert.That(Section(codecs, Noise(200), GameDataClass.Latest), Is.Null);
             Assert.That(Section(codecs, Repetitive(200), GameDataClass.Latest), Is.EqualTo(Zstd()));
+        }
+
+        [Test]
+        public void TheStreamCarriesAPayloadUpToTheCodecBodyLimit()
+        {
+            Assert.That(GameDataCodecs.CodecBodyLimit(65536), Is.EqualTo(BodyLimit));
+            Assert.That(BodyLimit, Is.EqualTo(65152));
+            Assert.That(GameDataCodecs.CodecBodyLimit(100), Is.Zero);
+            using GameDataCodecs codecs = Room(
+                new[] { Player(2, 1, Ids(0, 1)) },
+                Array.Empty<SpectatorInfo>()
+            );
+
+            // At the limit, an incompressible payload still uses the stream, and its frame fits the cap.
+            byte[] atLimit = Noise(BodyLimit);
+            Assert.That(
+                Encode(codecs, atLimit, out CompactCodecSection section, out byte[] body),
+                Is.True
+            );
+            Assert.That(section, Is.EqualTo(Stream(1)));
+            Assert.That(FrameLength(atLimit, section, body), Is.LessThanOrEqualTo(65536));
+            Assert.That(codecs.StreamNeedsReset, Is.False);
+
+            // Above it, the payload does not use the stream; the next stream frame resets.
+            Assert.That(Encode(codecs, Noise(BodyLimit + 1), out _, out _), Is.False);
+            Assert.That(codecs.StreamNeedsReset, Is.True);
+            Assert.That(
+                Section(codecs, Repetitive(100), GameDataClass.Reliable),
+                Is.EqualTo(Stream(1))
+            );
+
+            // A compressible payload above it goes as zstd, in a frame smaller than the plain frame.
+            byte[] compressible = Repetitive(65535);
+            Assert.That(Encode(codecs, compressible, out section, out body), Is.True);
+            Assert.That(section, Is.EqualTo(Zstd()));
+            Assert.That(
+                FrameLength(compressible, section, body),
+                Is.LessThan(FrameLength(compressible, null, compressible))
+            );
         }
 
         [Test]
@@ -807,6 +847,7 @@ namespace SignalFish.Client.Tests.V3
                         payload,
                         GameDataClass.Reliable,
                         GameDataCodecs.DefaultDecodeCap,
+                        BodyLimit,
                         out CompactCodecSection section,
                         out byte[] body
                     ),
@@ -1014,11 +1055,47 @@ namespace SignalFish.Client.Tests.V3
                 payload,
                 classification,
                 cap,
+                BodyLimit,
                 out CompactCodecSection section,
                 out _
             )
                 ? section
                 : (CompactCodecSection?)null;
+        }
+
+        private static bool Encode(
+            GameDataCodecs codecs,
+            byte[] payload,
+            out CompactCodecSection section,
+            out byte[] body
+        )
+        {
+            return codecs.TryEncode(
+                GameDataFormatToken.MessagePack,
+                payload,
+                GameDataClass.Reliable,
+                GameDataCodecs.DefaultDecodeCap,
+                BodyLimit,
+                out section,
+                out body
+            );
+        }
+
+        /// <summary>The client frame length of a reliable broadcast, with the codec section if any.</summary>
+        private static int FrameLength(byte[] payload, CompactCodecSection? section, byte[] body)
+        {
+            CompactGameDataFrame frame = CompactGameDataFrame.ClientBroadcast(
+                GameDataFormatToken.MessagePack,
+                GameDataClass.Reliable,
+                0,
+                payload
+            );
+            if (section.HasValue)
+            {
+                frame = frame.WithCodec(section.GetValueOrDefault(), body);
+            }
+
+            return frame.ClientLength;
         }
 
         private static CompactCodecSection? Stream(uint? basis)

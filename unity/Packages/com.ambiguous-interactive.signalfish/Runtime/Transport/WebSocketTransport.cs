@@ -46,6 +46,9 @@ namespace SignalFish.Client.Transport
         private const string ClientConfigPathSuffix = "client-config";
         private const string MaxOutboundKey = "max_outbound_message_size";
 
+        /// <summary>Gets the outbound frame cap: a larger frame never reaches the wire.</summary>
+        internal int OutboundCapBytes => _outboundCapBytes;
+
         private int _state = StateCreated;
         private int _closeCode;
         private int _readerActive;

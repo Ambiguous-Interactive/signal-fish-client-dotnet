@@ -730,6 +730,7 @@ namespace SignalFish.Client.Polling
                         protocolInfo.Capabilities,
                         protocolInfo.GameDataCodecs,
                         protocolInfo.MaxOutboundMessageSize,
+                        protocolInfo.GameDataLimits,
                         out refusal
                     );
                 case SessionEventKind.RoomJoined:

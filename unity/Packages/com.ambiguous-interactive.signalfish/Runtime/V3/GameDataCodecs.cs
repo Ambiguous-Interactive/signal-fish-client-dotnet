@@ -266,6 +266,13 @@ namespace SignalFish.Client.V3
         /// <summary>The decode cap when <c>ProtocolInfo</c> names no <c>max_outbound_message_size</c>.</summary>
         internal const int DefaultDecodeCap = 8 * 1024 * 1024;
 
+        /// <summary>
+        /// The server's binary game-data payload cap when
+        /// <c>ProtocolInfo</c> names no <c>game_data_limits</c> entry for
+        /// the format: the default <c>security.max_message_size</c>.
+        /// </summary>
+        internal const int DefaultServerPayloadCap = 64 * 1024;
+
         /// <summary>Gets a value indicating whether this connection negotiated <c>game_data_codecs</c>.</summary>
         internal bool IsNegotiated => !_accepted.IsEmpty;
 
@@ -511,6 +518,23 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// The largest payload whose codec body stays within
+        /// <paramref name="serverCap"/>, the server's payload cap.
+        /// </summary>
+        /// <remarks>
+        /// A codec body of <c>n</c> input bytes is at most about
+        /// <c>n + n/256 + 64</c> bytes (the zstd compress bound), plus a
+        /// length varint, or a stream frame header after a reset. The
+        /// margin of <c>cap/256 + 128</c> bytes covers both, and the
+        /// compact frame header too. This is the batch body limit of the
+        /// Rust SDK (<c>batch_body_limit</c>).
+        /// </remarks>
+        internal static int CodecBodyLimit(int serverCap)
+        {
+            return Math.Max(0, serverCap - ((serverCap / 256) + 128));
+        }
+
+        /// <summary>
         /// Chooses and applies a codec for one outbound broadcast payload.
         /// False sends the payload without a codec. Once this returns a
         /// <c>zstd_stream</c> body, the caller must send it: the stream
@@ -522,14 +546,23 @@ namespace SignalFish.Client.V3
         /// a codec: compressed, it could fit the server's inbound limit and
         /// still decode past the cap of every recipient. Sent plain, the
         /// server applies its own size limit as it does without codecs.
-        /// An encoder failure also sends the payload plain (and ends the
-        /// stream), since nothing reached the wire through it.
+        /// A reliable payload above <paramref name="bodyLimit"/> (see
+        /// <see cref="CodecBodyLimit"/>) does not use the stream: an
+        /// incompressible stream body can be larger than its payload, and
+        /// push a frame that fits without a codec past the frame cap. It
+        /// goes as any reliable send that cannot use the stream: as a
+        /// <c>zstd</c> body when the room selects <c>zstd</c> and the body
+        /// is smaller, else plain. A <c>zstd</c> body is always smaller
+        /// than its payload, so its frame is never larger than the plain
+        /// frame. An encoder failure also sends the payload plain (and
+        /// ends the stream), since nothing reached the wire through it.
         /// </remarks>
         internal bool TryEncode(
             GameDataFormatToken format,
             ReadOnlySpan<byte> payload,
             GameDataClass classification,
             int decodeCap,
+            int bodyLimit,
             out CompactCodecSection section,
             out byte[] body
         )
@@ -544,13 +577,15 @@ namespace SignalFish.Client.V3
             bool reliable = classification == GameDataClass.Reliable;
             bool stream =
                 _accepted.Contains(GameDataCodec.ZstdStream)
-                && AllDecode(GameDataCodec.ZstdStream, format);
+                && AllDecode(GameDataCodec.ZstdStream, format)
+                && payload.Length <= bodyLimit;
             if (reliable && !stream)
             {
                 /*
-                    The stream pauses: when the selection returns to it,
-                    the first stream frame resets, so members that joined
-                    meanwhile decode it.
+                    The stream pauses (the room does not select it, or
+                    the payload is above the body limit): when the
+                    selection returns to it, the first stream frame
+                    resets, so members that joined meanwhile decode it.
                 */
                 _streamNeedsReset = true;
             }
