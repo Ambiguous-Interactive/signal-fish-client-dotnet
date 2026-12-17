@@ -397,14 +397,15 @@ namespace SignalFish.Client.Tests
         }
 
         [Test]
-        public void TheStreamEncoderMatchesTheGoldenBodiesWhereZstdIsDeterministic()
+        public void TheStreamEncoderRoundTripsTheGoldenPayloads()
         {
             /*
-                Encoder bytes are not a contract (the goldens README), but
-                the same level, window, and flush mode on the same zstd
-                line produce the same bytes. This pins how far the
-                managed port matches the Rust crate's encoder today: a
-                mismatch here is a finding to report, not a codec bug.
+                The goldens README: an SDK tests its encoder by round trip,
+                never by comparing its encoder output with the golden
+                bodies (another zstd build may encode the same payload to
+                other bytes). The byte match is a diagnostic only: it shows
+                how far the managed port matches the Rust crate's encoder,
+                and it never fails the suite.
             */
             int compared = 0;
             int identical = 0;
@@ -420,47 +421,52 @@ namespace SignalFish.Client.Tests
                 }
 
                 using ZstdStreamEncoder encoder = new ZstdStreamEncoder();
+                using ZstdStreamDecoder decoder = new ZstdStreamDecoder();
                 foreach (JsonElement step in vector.GetProperty("steps").EnumerateArray())
                 {
                     byte[] payload = Hex(step.GetProperty("payload").GetString()!);
+                    bool reset = step.GetProperty("reset").GetBoolean();
+                    Assert.That(encoder.TryEncode(payload, reset, out byte[] body, out _), Is.True);
                     Assert.That(
-                        encoder.TryEncode(
-                            payload,
-                            step.GetProperty("reset").GetBoolean(),
-                            out byte[] body,
-                            out _
+                        decoder.TryDecode(
+                            body,
+                            reset,
+                            payload.Length,
+                            out ReadOnlyMemory<byte> decoded,
+                            out CodecFailure failure
                         ),
-                        Is.True
+                        Is.True,
+                        failure.ToString()
                     );
+                    Assert.That(decoded.ToArray(), Is.EqualTo(payload));
                     compared++;
-                    if (
-                        Convert
-                            .ToHexString(body)
-                            .Equals(
-                                step.GetProperty("body").GetString(),
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                    )
-                    {
-                        identical++;
-                    }
+                    identical += SameHex(body, step.GetProperty("body")) ? 1 : 0;
                 }
             }
 
             Assert.That(compared, Is.EqualTo(8));
-            Assert.That(identical, Is.EqualTo(compared), "stream encoder bodies byte-identical");
+            TestContext.Out.WriteLine(
+                "stream encoder: "
+                    + identical.ToString(CultureInfo.InvariantCulture)
+                    + " of "
+                    + compared.ToString(CultureInfo.InvariantCulture)
+                    + " bodies byte-identical to the goldens (a diagnostic, not a contract)"
+            );
         }
 
         [Test]
-        public void TheZstdEncoderMatchesTheGoldenBodiesItCouldHaveMade()
+        public void TheZstdEncoderRoundTripsTheGoldenPayloads()
         {
             /*
-                The same pin for the stateless encoder: every vector whose
-                body this crate's encoder made (a payload, no refusal, and
-                the prefix the encoder writes).
+                The same round trip for the stateless encoder, over every
+                vector whose body this crate's encoder made (a payload, no
+                refusal, and the prefix the encoder writes). The byte match
+                is a diagnostic only, as above.
             */
             int compared = 0;
+            int identical = 0;
             using ZstdBodyEncoder encoder = new ZstdBodyEncoder();
+            using ZstdBodyDecoder decoder = new ZstdBodyDecoder();
             foreach (
                 JsonElement vector in Goldens.Value.RootElement.GetProperty("zstd").EnumerateArray()
             )
@@ -477,16 +483,37 @@ namespace SignalFish.Client.Tests
                 }
 
                 byte[] payload = Hex(payloadHex.GetString()!);
-                Assert.That(encoder.TryEncode(payload, out byte[] body, out _), Is.True);
+                Assert.That(encoder.TryEncode(payload, out byte[] body, out _), Is.True, name);
                 Assert.That(
-                    Convert.ToHexString(body),
-                    Is.EqualTo(vector.GetProperty("body").GetString()!.ToUpperInvariant()),
-                    name
+                    decoder.TryDecode(
+                        body,
+                        payload.Length,
+                        out ReadOnlyMemory<byte> decoded,
+                        out CodecFailure failure
+                    ),
+                    Is.True,
+                    name + ": " + failure
                 );
+                Assert.That(decoded.ToArray(), Is.EqualTo(payload), name);
                 compared++;
+                identical += SameHex(body, vector.GetProperty("body")) ? 1 : 0;
             }
 
             Assert.That(compared, Is.GreaterThanOrEqualTo(4));
+            TestContext.Out.WriteLine(
+                "zstd encoder: "
+                    + identical.ToString(CultureInfo.InvariantCulture)
+                    + " of "
+                    + compared.ToString(CultureInfo.InvariantCulture)
+                    + " bodies byte-identical to the goldens (a diagnostic, not a contract)"
+            );
+        }
+
+        private static bool SameHex(byte[] body, JsonElement goldenHex)
+        {
+            return Convert
+                .ToHexString(body)
+                .Equals(goldenHex.GetString(), StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsEncoderStream(JsonElement vector)

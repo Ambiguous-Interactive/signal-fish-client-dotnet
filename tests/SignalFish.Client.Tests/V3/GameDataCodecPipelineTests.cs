@@ -1060,6 +1060,9 @@ namespace SignalFish.Client.Tests.V3
                     Is.True,
                     refusal.ToString()
                 );
+
+                // The relay stamps every frame, plain or not: codec frames need not have consecutive seqs.
+                ulong frameSeq = seq++;
                 if (!frame.HasCodec)
                 {
                     Assert.That(frame.Payload.ToArray(), Is.EqualTo(payload));
@@ -1071,7 +1074,7 @@ namespace SignalFish.Client.Tests.V3
                 Assert.That(
                     receiver.Decode(
                         0,
-                        seq++,
+                        frameSeq,
                         frame.Codec,
                         frame.Payload,
                         GameDataCodecs.DefaultDecodeCap,

@@ -131,6 +131,14 @@ namespace SignalFish.Client.FuzzTests
         /// <summary>The decoded-size cap the codec-body checks run under (small, so the cap path is reachable).</summary>
         private const int CodecBodyCap = 64 * 1024;
 
+        /// <summary>The payload of <see cref="StreamPrimer"/>.</summary>
+        private static readonly byte[] StreamPrimerPayload = System.Text.Encoding.ASCII.GetBytes(
+            "{\"tick\":1,\"x\":0.5,\"y\":-3.0,\"tick\":1,\"x\":0.5,\"y\":-3.0}"
+        );
+
+        /// <summary>A valid <c>zstd_stream</c> reset body: a fuzzed continuation runs after it.</summary>
+        private static readonly byte[] StreamPrimer = EncodeStreamPrimer();
+
         private static int Main(string[] args)
         {
             if (args.Length == 0 && !RunningUnderLibFuzzer())
@@ -418,6 +426,11 @@ namespace SignalFish.Client.FuzzTests
                         "codec: a stream decoder's state disagrees with its result."
                     );
                 }
+
+                if (!section.IsReset)
+                {
+                    FuzzContinuationAfterReset(body);
+                }
             }
 
             if (!decoded)
@@ -462,6 +475,85 @@ namespace SignalFish.Client.FuzzTests
                     "codec: a refused batch carries no reason or kept messages."
                 );
             }
+        }
+
+        /// <summary>
+        /// Runs a continuation body after a known valid reset, on one
+        /// decoder: a refused continuation must block the next
+        /// continuation (no stream), and a valid reset must restore
+        /// decoding.
+        /// </summary>
+        private static void FuzzContinuationAfterReset(ReadOnlyMemory<byte> body)
+        {
+            using ZstdStreamDecoder decoder = new ZstdStreamDecoder();
+            if (!decoder.TryDecode(StreamPrimer, true, CodecBodyCap, out _, out _))
+            {
+                throw new InvalidOperationException("codec: the stream primer does not decode.");
+            }
+
+            bool decoded = decoder.TryDecode(
+                body.Span,
+                false,
+                CodecBodyCap,
+                out ReadOnlyMemory<byte> payload,
+                out CodecFailure failure
+            );
+            if (decoded != decoder.HasStream)
+            {
+                throw new InvalidOperationException(
+                    "codec: a primed stream decoder's state disagrees with its result."
+                );
+            }
+
+            if (decoded)
+            {
+                if (payload.Length > CodecBodyCap)
+                {
+                    throw new InvalidOperationException(
+                        $"codec: a continuation of {payload.Length} bytes is above the cap."
+                    );
+                }
+
+                return;
+            }
+
+            if (failure.Kind == default(CodecErrorKind))
+            {
+                throw new InvalidOperationException(
+                    "codec: a failed continuation carries no reason."
+                );
+            }
+
+            if (
+                decoder.TryDecode(ReadOnlySpan<byte>.Empty, false, CodecBodyCap, out _, out failure)
+                || failure.Kind != CodecErrorKind.NoStream
+            )
+            {
+                throw new InvalidOperationException(
+                    "codec: a continuation after a refused one did not need a reset."
+                );
+            }
+
+            if (
+                !decoder.TryDecode(StreamPrimer, true, CodecBodyCap, out payload, out _)
+                || !payload.Span.SequenceEqual(StreamPrimerPayload)
+            )
+            {
+                throw new InvalidOperationException(
+                    "codec: a valid reset did not restore decoding."
+                );
+            }
+        }
+
+        private static byte[] EncodeStreamPrimer()
+        {
+            using ZstdStreamEncoder encoder = new ZstdStreamEncoder();
+            if (!encoder.TryEncode(StreamPrimerPayload, true, out byte[] body, out _))
+            {
+                throw new InvalidOperationException("codec: the stream primer does not encode.");
+            }
+
+            return body;
         }
 
         private static void AssertBoundedRefusal(
