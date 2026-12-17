@@ -41,7 +41,11 @@ namespace SignalFish.Client.Async
     {
         /// <summary>
         /// One queued command frame plus its wire lane: JSON envelopes ride
-        /// text, raw binary game data rides the binary lane.
+        /// text, raw binary game data rides the binary lane. A binary send
+        /// on a <c>game_data_codecs</c> connection queues its payload
+        /// instead (<see cref="FrameAtTransfer"/>): it is framed when the
+        /// loop hands it to the transport, so its codec choice matches the
+        /// room at transfer and the stream encoder advances in wire order.
         /// </summary>
         private readonly struct QueuedFrame
         {
@@ -49,10 +53,25 @@ namespace SignalFish.Client.Async
 
             internal bool Binary { get; }
 
+            /// <summary>Gets the class of a payload framed at transfer (default: already framed).</summary>
+            internal GameDataClass FrameAtTransfer { get; }
+
+            internal uint Key { get; }
+
             internal QueuedFrame(byte[] payload, bool binary)
             {
                 Payload = payload;
                 Binary = binary;
+                FrameAtTransfer = default;
+                Key = 0;
+            }
+
+            internal QueuedFrame(byte[] payload, GameDataClass classification, uint key)
+            {
+                Payload = payload;
+                Binary = true;
+                FrameAtTransfer = classification;
+                Key = key;
             }
         }
 
@@ -118,7 +137,8 @@ namespace SignalFish.Client.Async
                     ClientSnapshot snapshot = _machine.CreateSnapshot();
                     return snapshot.WithDeliveryState(
                         _deliveryGate.Quarantined,
-                        _deliveryGate.IsCompactGameDataNegotiated
+                        _deliveryGate.IsCompactGameDataNegotiated,
+                        _deliveryGate.AcceptedGameDataCodecs
                     );
                 }
             }
@@ -272,6 +292,11 @@ namespace SignalFish.Client.Async
         /// </summary>
         public CommandSend SendAuthenticate(in AuthenticateMessage message)
         {
+            AuthenticateMessage handshake = GameDataCodecNegotiation.ApplyRequest(
+                message,
+                _options.GameDataCodecs
+            );
+
             /*
                 The requested encoding and capabilities ride the wire: the
                 gate resolves them against ProtocolInfo's advertisement
@@ -284,7 +309,7 @@ namespace SignalFish.Client.Async
                 ClientCommand.Authenticate,
                 static (FrameBufferWriter writer, AuthenticateMessage payload) =>
                     EnvelopeWriter.WriteAuthenticate(writer, payload),
-                message,
+                handshake,
                 onQueued: NoteHandshakeRequest
             );
         }
@@ -478,8 +503,13 @@ namespace SignalFish.Client.Async
                     return CommandSend.Refused(refusal);
                 }
 
-                byte[] wire = _deliveryGate.FrameBinaryGameData(payload, classification, key);
-                if (!_commands.TryEnqueue(new QueuedFrame(wire, binary: true)))
+                QueuedFrame queued = _deliveryGate.IsGameDataCodecsNegotiated
+                    ? new QueuedFrame(payload.ToArray(), classification, key)
+                    : new QueuedFrame(
+                        _deliveryGate.FrameBinaryGameData(payload, classification, key),
+                        binary: true
+                    );
+                if (!_commands.TryEnqueue(queued))
                 {
                     return CommandSend.Refused(AdmissionError.SendBufferFull);
                 }
@@ -955,16 +985,19 @@ namespace SignalFish.Client.Async
         /// </summary>
         private AuthenticateMessage BuildHandshakeMessage()
         {
-            return new AuthenticateMessage(
-                appId: _options.AppId,
-                sdkVersion: _options.SdkVersion,
-                platform: _options.Platform,
-                gameDataFormat: _options.GameDataFormat,
-                protocolVersion: _options.ProtocolVersion,
-                supportedTransports: _options.SupportedTransports,
-                supportedTopologies: _options.SupportedTopologies,
-                requestedCapabilities: _options.RequestedCapabilities,
-                connectToken: _options.ConnectToken
+            return GameDataCodecNegotiation.ApplyRequest(
+                new AuthenticateMessage(
+                    appId: _options.AppId,
+                    sdkVersion: _options.SdkVersion,
+                    platform: _options.Platform,
+                    gameDataFormat: _options.GameDataFormat,
+                    protocolVersion: _options.ProtocolVersion,
+                    supportedTransports: _options.SupportedTransports,
+                    supportedTopologies: _options.SupportedTopologies,
+                    requestedCapabilities: _options.RequestedCapabilities,
+                    connectToken: _options.ConnectToken
+                ),
+                _options.GameDataCodecs
             );
         }
 
@@ -1172,6 +1205,12 @@ namespace SignalFish.Client.Async
                         break;
                     }
 
+                    await SendCodecResyncsAsync().ConfigureAwait(false);
+                    if (_terminal || _severed)
+                    {
+                        break;
+                    }
+
                     await RunHeartbeatAsync().ConfigureAwait(false);
                     if (_terminal || _severed)
                     {
@@ -1222,6 +1261,21 @@ namespace SignalFish.Client.Async
                     {
                         long untilClose = _options.ShutdownTimeoutMilliseconds - (now - requested);
                         waitTicks = Math.Min(waitTicks, Math.Max(untilClose, 0));
+                    }
+
+                    // A stream recovery repeats its resync request on time.
+                    long? codecDeadline;
+                    lock (_gate)
+                    {
+                        codecDeadline = _deliveryGate.NextCodecDeadline();
+                    }
+
+                    if (codecDeadline.HasValue)
+                    {
+                        waitTicks = Math.Min(
+                            waitTicks,
+                            Math.Max(codecDeadline.GetValueOrDefault() - now, 0)
+                        );
                     }
 
                     int waitMilliseconds = waitTicks > int.MaxValue ? int.MaxValue : (int)waitTicks;
@@ -1444,7 +1498,67 @@ namespace SignalFish.Client.Async
             int budget = _options.CommandsPerWake;
             while (budget-- > 0 && _commands.TryDequeue(out QueuedFrame frame))
             {
-                await SendFrameAsync(frame.Payload, frame.Binary).ConfigureAwait(false);
+                byte[] wire = frame.Payload;
+                if (frame.FrameAtTransfer != default(GameDataClass))
+                {
+                    /*
+                        Framed now, when the transport takes it: the loop
+                        sends one frame at a time, so the stream encoder
+                        advances in wire order and the codec choice matches
+                        the room the receive side last applied.
+                    */
+                    lock (_gate)
+                    {
+                        if (_terminal || _severed)
+                        {
+                            return;
+                        }
+
+                        wire = _deliveryGate.FrameBinaryGameData(
+                            frame.Payload,
+                            frame.FrameAtTransfer,
+                            frame.Key
+                        );
+                    }
+                }
+
+                await SendFrameAsync(wire, frame.Binary).ConfigureAwait(false);
+                if (_terminal || _severed)
+                {
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Sends a <c>GameDataCodecResync</c> for every stream recovery that
+        /// asks (a new one, or one whose last request is a second old).
+        /// </summary>
+        private async Task SendCodecResyncsAsync()
+        {
+            while (true)
+            {
+                byte[] frame;
+                lock (_gate)
+                {
+                    if (
+                        _terminal
+                        || _severed
+                        || !_deliveryGate.TryTakeCodecResync(
+                            _clock.ElapsedMilliseconds,
+                            out uint senderIndex
+                        )
+                    )
+                    {
+                        return;
+                    }
+
+                    _pingBuffer.Reset();
+                    EnvelopeWriter.WriteGameDataCodecResync(_pingBuffer, senderIndex);
+                    frame = _pingBuffer.WrittenSpan.ToArray();
+                }
+
+                await SendFrameAsync(frame, binary: false).ConfigureAwait(false);
                 if (_terminal || _severed)
                 {
                     return;
@@ -1560,6 +1674,23 @@ namespace SignalFish.Client.Async
                 }
 
                 await _events.EnqueueAsync(translated.Event).ConfigureAwait(false);
+            }
+
+            if (translated.MoreEvents is not null)
+            {
+                // The rest of a codec batch, in order, under the same backpressure.
+                for (int i = 0; i < translated.MoreEvents.Count; i++)
+                {
+                    lock (_gate)
+                    {
+                        if (_severed || _terminal)
+                        {
+                            return;
+                        }
+                    }
+
+                    await _events.EnqueueAsync(translated.MoreEvents[i]).ConfigureAwait(false);
+                }
             }
         }
 

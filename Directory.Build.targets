@@ -16,9 +16,9 @@
         SignalFishClientInfo.SdkVersion reads at runtime; AssemblyVersion
         stays on the stable major line). Build-time only:
         PrivateAssets keeps it out of the shipped package and out of
-        consumers, so the zero-dependency lock
-        (scripts/lint-zero-dependencies.ps1) holds — no src/*.csproj
-        carries a PackageReference. Conditioned on PackageId (set in the
+        consumers, so the dependency allowlist
+        (scripts/lint-zero-dependencies.ps1) holds — only allowlisted
+        packages ship. Conditioned on PackageId (set in the
         csproj body, which is evaluated before this .targets import) so
         test and tooling projects keep their default versions. The
         minimum keeps untagged checkouts (PR CI, local branches) building

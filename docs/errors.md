@@ -182,9 +182,10 @@ Compact game-data lane (see [Delivery](delivery.md#compact-game-data)):
 | Value | When |
 |---|---|
 | `Truncated` | The frame is empty, or ends inside or before a varint field. |
-| `RefusedHeader` | The header names a reserved frame kind, the reserved class `11`, an addressed frame that is not reliable, or sets the codec bit (`X`), which this client does not negotiate. |
+| `RefusedHeader` | The header names a reserved frame kind, the reserved class `11`, or an addressed frame that is not reliable. |
 | `InvalidVarint` | A varint is not in its shortest form, or overflows its field (`u32` index or key, `u64` sequence). |
 | `InvalidFieldValue` | The frame's `seq` (or receipt) is zero. |
+| `CodecBody` | A game-data codec body failed to decode, decoded past the decode cap, or held a malformed batch. The offset is the body's start in the frame. See [Delivery](delivery.md#game-data-codecs). |
 
 An `enc` = json payload that is not one JSON value fails with the JSON
 lane's reasons (`InvalidToken`, `Truncated`, `DepthExceeded`,

@@ -45,8 +45,28 @@ changes (CI, tests, tooling, docs) are not listed.
   `DecodeError.InvalidVarint`; an unknown or retired sender index, an
   unexpected frame shape or encoding, a roster message without a valid
   index, or an echo the client did not request is a
-  `ProtocolViolation`. Frames that use game-data codecs (the header's
-  `X` bit) are refused: this release does not negotiate codecs. (#173)
+  `ProtocolViolation`. (#173)
+- Game-data codecs (server `game_data_codecs` capability): compact
+  frames can carry zstd-compressed bodies (`zstd`), a per-connection
+  zstd stream for reliable broadcasts (`zstd_stream`), and batches of
+  messages. A v3 handshake that asks for compact game data now also
+  asks for codecs (`SignalFishClientInfo.GameDataCodecsCapability` and
+  `"game_data_codecs": [0, 1]`); turn that off with
+  `SignalFishClientOptions.WithGameDataCodecs(false)` or
+  `PollingClientOptions.WithGameDataCodecs(false)`.
+  `ClientSnapshot.GameDataCodecs` and `ProtocolInfoMessage.GameDataCodecs`
+  report the accepted codecs (`GameDataCodecSet`, of `GameDataCodec`).
+  Inbound codec frames decode before they surface, and a batch surfaces
+  one `GameData` event per message with the frame's `Seq`; a body that
+  fails to decode surfaces as `DecodeFailed` with the new
+  `DecodeError.CodecBody`, and a broken stream recovers through
+  `GameDataCodecResync`. `SendBinaryGameData` compresses when every
+  other room member can decode the codec. `PlayerInfo` gains
+  `GameDataCodecs` and `GameDataFormat`; `SpectatorInfo` gains
+  `SenderIndex`, `GameDataCodecs`, and `GameDataFormat`. See the
+  Delivery guide. (#174)
+- `SignalFishPollingClient` implements `IAsyncDisposable`, so
+  `await using` works. (#174)
 - `SendBinaryGameData(payload, classification, key)` on both clients
   sends classified binary game data. The latest and volatile classes
   need compact game data; without it they are refused with the new
@@ -55,6 +75,15 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Changed
 
+- The library now has one NuGet dependency, `ZstdSharp.Port` 0.9.1 (MIT,
+  a managed zstd port), which brings `System.Runtime.CompilerServices.Unsafe`
+  6.1.0 on netstandard2.1. The Unity package bundles both DLLs in
+  `Plugins/Dependencies`; a project that already ships either assembly
+  sets the documented opt-out define. (#174)
+- Code that switches over `DecodeError` sees the new `CodecBody`
+  member. Equality of `PlayerInfo`, `SpectatorInfo`,
+  `ProtocolInfoMessage`, and `ClientSnapshot` now includes the new
+  codec fields. (#174)
 - Code that switches over `DecodeError` or `AdmissionError` sees the
   new members (`RefusedHeader`, `InvalidVarint`,
   `CompactGameDataNotNegotiated`); add cases for them or keep a

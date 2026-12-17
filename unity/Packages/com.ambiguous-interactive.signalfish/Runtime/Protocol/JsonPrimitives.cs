@@ -774,6 +774,89 @@ namespace SignalFish.Client.Protocol
             return true;
         }
 
+        /// <summary>
+        /// Reads a scanned value that must be a JSON array of codec ids
+        /// (integers 0-255) into a codec set. Unknown and reserved ids are
+        /// ignored, as the protocol asks; any other element fails the read.
+        /// </summary>
+        internal static bool TryReadCodecIdArray(
+            ReadOnlyMemory<byte> data,
+            Range valueRaw,
+            out GameDataCodecSet values
+        )
+        {
+            values = default;
+            (int Offset, int Length) s = valueRaw.GetOffsetAndLength(data.Length);
+            if (s.Length < 2 || data.Span[s.Offset] != (byte)'[')
+            {
+                return false;
+            }
+
+            JsonScanner scanner = new JsonScanner(data.Span.Slice(s.Offset, s.Length));
+            scanner.SkipWhitespace();
+            if (scanner.Expect((byte)'[') != default(DecodeError))
+            {
+                return false;
+            }
+
+            GameDataCodecSet set = GameDataCodecSet.Empty;
+            scanner.SkipWhitespace();
+            if (scanner.Peek == (byte)']')
+            {
+                scanner._pos++;
+            }
+            else
+            {
+                while (true)
+                {
+                    scanner.SkipWhitespace();
+                    int start = scanner._pos;
+                    while (!scanner.IsEof && IsDigit(scanner.Peek))
+                    {
+                        scanner._pos++;
+                    }
+
+                    if (
+                        !scanner.TryReadUInt32(start..scanner._pos, out uint id)
+                        || id > byte.MaxValue
+                    )
+                    {
+                        return false;
+                    }
+
+                    if (GameDataCodecSet.TryFromId((int)id, out GameDataCodec codec))
+                    {
+                        set = set.With(codec);
+                    }
+
+                    scanner.SkipWhitespace();
+                    byte next = scanner.Peek;
+                    if (next == (byte)',')
+                    {
+                        scanner._pos++;
+                        continue;
+                    }
+
+                    if (next == (byte)']')
+                    {
+                        scanner._pos++;
+                        break;
+                    }
+
+                    return false;
+                }
+            }
+
+            scanner.SkipWhitespace();
+            if (!scanner.IsEof)
+            {
+                return false;
+            }
+
+            values = set;
+            return true;
+        }
+
         internal static bool TryReadGuidArray(
             ReadOnlyMemory<byte> data,
             Range valueRaw,
@@ -1637,6 +1720,35 @@ namespace SignalFish.Client.Protocol
                 WriteString(
                     values[i] ?? throw new ArgumentException("Array elements must not be null.")
                 );
+            }
+
+            WriteByte((byte)']');
+        }
+
+        /// <summary>Writes a codec set as a JSON array of its wire ids, ascending.</summary>
+        internal void WriteCodecIdArray(GameDataCodecSet codecs)
+        {
+            WriteByte((byte)'[');
+            bool first = true;
+            for (int id = 0; id <= byte.MaxValue; id++)
+            {
+                if (!GameDataCodecSet.TryFromId(id, out GameDataCodec codec))
+                {
+                    break;
+                }
+
+                if (!codecs.Contains(codec))
+                {
+                    continue;
+                }
+
+                if (!first)
+                {
+                    WriteBytes(CommaSpace);
+                }
+
+                first = false;
+                WriteUInt32((uint)id);
             }
 
             WriteByte((byte)']');

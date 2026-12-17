@@ -113,6 +113,108 @@ try {
     Write-TestFile -Path (Join-Path $packageRoot 'Plugins/WebGL/Test.Plugin.asmdef') -Content @('{"name": "Test.Plugin", "references": ["Test.Runtime"]}')
     $run = Invoke-Pwsh -ScriptPath $sync -Arguments @('-RepoRoot', $repo, '-Pack', '-OutDir', $dist)
     Assert-Equal 0 $run.ExitCode 'pack recovers once the reference resolves'
+
+    # 7. Bundled dependency DLLs (#174): a PackageReference and its
+    #    netstandard dependency closure land in Plugins/Dependencies,
+    #    byte for byte from the packages folder, with generated .meta
+    #    files; licenses and the asmdef stay hand-written.
+    $packages = Join-Path $repo 'nuget'
+    $dependencyRoot = Join-Path $packageRoot 'Plugins/Dependencies'
+    Write-TestFile -Path (Join-Path $libraryRoot 'SignalFish.Client.csproj') -Content @(
+        '<Project Sdk="Microsoft.NET.Sdk">',
+        '    <ItemGroup>',
+        '        <PackageReference Include="Fake.Zip" Version="1.2.3" />',
+        '    </ItemGroup>',
+        '</Project>'
+    )
+    Write-TestFile -Path (Join-Path $packages 'fake.zip/1.2.3/fake.zip.nuspec') -Content @(
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">',
+        '  <metadata>',
+        '    <id>Fake.Zip</id>',
+        '    <version>1.2.3</version>',
+        '    <dependencies>',
+        '      <group targetFramework=".NETFramework4.6.2">',
+        '        <dependency id="Fake.Framework" version="9.9.9" />',
+        '      </group>',
+        '      <group targetFramework=".NETStandard2.1">',
+        '        <dependency id="Fake.Dep" version="[4.5.6, )" />',
+        '      </group>',
+        '    </dependencies>',
+        '  </metadata>',
+        '</package>'
+    )
+    Write-TestFile -Path (Join-Path $packages 'fake.zip/1.2.3/lib/netstandard2.1/Fake.Zip.dll') -Content 'zip v1'
+    Write-TestFile -Path (Join-Path $packages 'fake.zip/1.2.3/lib/net462/Fake.Zip.dll') -Content 'framework build'
+    Write-TestFile -Path (Join-Path $packages 'fake.dep/4.5.6/fake.dep.nuspec') -Content @(
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">',
+        '  <metadata><id>Fake.Dep</id><version>4.5.6</version></metadata>',
+        '</package>'
+    )
+    Write-TestFile -Path (Join-Path $packages 'fake.dep/4.5.6/lib/netstandard2.0/Fake.Dep.dll') -Content 'dep v1'
+    $withPackages = @('-RepoRoot', $repo, '-PackagesRoot', $packages)
+
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Check')
+    Assert-True ($run.ExitCode -ne 0) 'an unbundled dependency fails -Check'
+    Assert-OutputContains -Run $run -Pattern 'missing: Plugins/Dependencies/Fake\.Zip\.dll \(Fake\.Zip 1\.2\.3\)' 'the missing DLL names its package'
+    Assert-OutputContains -Run $run -Pattern 'missing: Plugins/Dependencies/Fake\.Dep\.dll \(Fake\.Dep 4\.5\.6\)' 'the netstandard dependency is bundled at its range floor'
+    Assert-OutputContains -Run $run -Pattern 'overrideReferences' 'the asmdef must override references'
+
+    Write-TestFile -Path (Join-Path $runtimeRoot 'SignalFish.Client.asmdef') -Content @(
+        '{"name": "Test.Runtime", "overrideReferences": true, "precompiledReferences": ["Fake.Zip.dll", "Fake.Dep.dll"]}'
+    )
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments $withPackages
+    Assert-True ($run.ExitCode -ne 0) 'sync cannot converge without the hand-written licenses'
+    Assert-OutputContains -Run $run -Pattern 'missing license \(hand-written\): Plugins/Dependencies/Fake\.Zip\.LICENSE\.txt' 'the missing license is named'
+    Write-TestFile -Path (Join-Path $dependencyRoot 'Fake.Zip.LICENSE.txt') -Content 'MIT'
+    Write-TestFile -Path (Join-Path $dependencyRoot 'Fake.Dep.LICENSE.txt') -Content 'MIT'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments $withPackages
+    Assert-Equal 0 $run.ExitCode 'sync bundles the closure once the licenses exist'
+    Assert-Equal 'zip v1' ([System.IO.File]::ReadAllText((Join-Path $dependencyRoot 'Fake.Zip.dll')).Trim()) 'the netstandard2.1 build is bundled'
+    Assert-Equal 'dep v1' ([System.IO.File]::ReadAllText((Join-Path $dependencyRoot 'Fake.Dep.dll')).Trim()) 'the dependency is bundled'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $dependencyRoot 'Fake.Framework.dll'))) 'other framework groups are ignored'
+    $meta = [System.IO.File]::ReadAllText((Join-Path $dependencyRoot 'Fake.Zip.dll.meta'))
+    Assert-True ($meta -match "(?m)^  - '!SIGNALFISH_EXTERNAL_FAKE_ZIP'$") 'the .meta carries the opt-out define constraint'
+    Assert-True ($meta -match '(?m)^  isExplicitlyReferenced: 1$') 'the bundled DLL is not auto-referenced'
+    Assert-True ($meta -match '(?m)^guid: [0-9a-f]{32}$') 'the .meta has a fixed GUID'
+    Assert-True (Test-Path -LiteralPath (Join-Path $dependencyRoot 'Fake.Zip.LICENSE.txt.meta')) 'the license gets a .meta'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Check')
+    Assert-Equal 0 $run.ExitCode 'a fresh bundle passes -Check'
+
+    # 7b. A bundled DLL that differs from the pinned package fails -Check
+    #     (SHA-256), as does an orphan; sync repairs both.
+    Write-TestFile -Path (Join-Path $packages 'fake.zip/1.2.3/lib/netstandard2.1/Fake.Zip.dll') -Content 'zip v2'
+    Write-TestFile -Path (Join-Path $dependencyRoot 'Old.dll') -Content 'old'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Check')
+    Assert-True ($run.ExitCode -ne 0) 'a DLL that differs from its package fails -Check'
+    Assert-OutputContains -Run $run -Pattern 'stale: Plugins/Dependencies/Fake\.Zip\.dll differs from Fake\.Zip 1\.2\.3' 'the stale DLL is named'
+    Assert-OutputContains -Run $run -Pattern 'orphan: Plugins/Dependencies/Old\.dll' 'the orphan is named'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Pack', '-OutDir', $dist)
+    Assert-Equal 1 $run.ExitCode 'pack refuses a stale bundle'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments $withPackages
+    Assert-Equal 0 $run.ExitCode 'sync repairs the bundle'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $dependencyRoot 'Old.dll'))) 'sync removes the orphan'
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Pack', '-OutDir', $dist)
+    Assert-Equal 0 $run.ExitCode 'pack accepts a fresh bundle'
+    $listing = (tar -tzf $tarball) -join "`n"
+    Assert-True ($listing -match 'package/Plugins/Dependencies/Fake\.Zip\.dll') 'the tarball ships the bundled DLL'
+    Assert-True ($listing -match 'package/Plugins/Dependencies/Fake\.Zip\.dll\.meta') 'the tarball ships its .meta'
+    Assert-True ($listing -match 'package/Plugins/Dependencies/Fake\.Dep\.LICENSE\.txt') 'the tarball ships the licenses'
+
+    # 7c. An asmdef that drops a bundled DLL fails -Check.
+    Write-TestFile -Path (Join-Path $runtimeRoot 'SignalFish.Client.asmdef') -Content @(
+        '{"name": "Test.Runtime", "overrideReferences": true, "precompiledReferences": ["Fake.Zip.dll"]}'
+    )
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Check')
+    Assert-True ($run.ExitCode -ne 0) 'an asmdef without a bundled DLL fails -Check'
+    Assert-OutputContains -Run $run -Pattern 'precompiledReferences lacks Fake\.Dep\.dll' 'the missing reference is named'
+
+    # 7d. A pinned package absent from the packages folder fails loudly.
+    Remove-Item -LiteralPath (Join-Path $packages 'fake.dep') -Recurse -Force
+    $run = Invoke-Pwsh -ScriptPath $sync -Arguments ($withPackages + '-Check')
+    Assert-Equal 1 $run.ExitCode 'a missing package fails -Check'
+    Assert-OutputContains -Run $run -Pattern 'Fake\.Dep 4\.5\.6 is not in the NuGet packages folder' 'the missing package is named'
 }
 finally {
     Remove-TestRepo -Path $repo

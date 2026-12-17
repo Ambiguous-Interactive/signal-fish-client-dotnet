@@ -1,6 +1,7 @@
 namespace SignalFish.Client.Polling
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using SignalFish.Client.Core;
@@ -27,7 +28,7 @@ namespace SignalFish.Client.Polling
     /// concurrent sends, so back-to-back commands in one loop tick reach
     /// the wire in dispatch order on runtimes with FIFO wake-ups.
     /// </summary>
-    public sealed class SignalFishPollingClient
+    public sealed class SignalFishPollingClient : IAsyncDisposable
     {
         /// <summary>Gets the derived connection phase.</summary>
         public ConnectionPhase Phase => _machine.Phase;
@@ -53,7 +54,8 @@ namespace SignalFish.Client.Polling
                 ClientSnapshot snapshot = _machine.CreateSnapshot();
                 return snapshot.WithDeliveryState(
                     _deliveryGate.Quarantined,
-                    _deliveryGate.IsCompactGameDataNegotiated
+                    _deliveryGate.IsCompactGameDataNegotiated,
+                    _deliveryGate.AcceptedGameDataCodecs
                 );
             }
         }
@@ -71,6 +73,12 @@ namespace SignalFish.Client.Polling
         private readonly EventRingBuffer _events;
         private readonly FrameBufferWriter _sendBuffer;
         private readonly DeliveryGate _deliveryGate;
+
+        /*
+            The events of a game-data codec batch that did not fit the
+            ring: drained into it, in order, before any new frame is taken.
+        */
+        private readonly Queue<PollEvent> _backlog = new Queue<PollEvent>();
 
         private Task<TransportFrame>? _pendingReceive;
         private bool _connectCalled;
@@ -138,6 +146,8 @@ namespace SignalFish.Client.Polling
         /// </summary>
         public int Poll()
         {
+            int regularEventCap = _options.EventCapacity - 2;
+            DrainBacklog(regularEventCap);
             if (_terminal)
             {
                 return 0;
@@ -157,10 +167,10 @@ namespace SignalFish.Client.Polling
                 must never lose the one event the game cannot reconstruct
                 from Phase.
             */
-            int regularEventCap = _options.EventCapacity - 2;
             int frames = 0;
             while (
                 frames < _options.MaxFramesPerPoll
+                && _backlog.Count == 0
                 && _events.Count < regularEventCap
                 && TryTakeFrame(out TransportFrame frame)
             )
@@ -175,6 +185,7 @@ namespace SignalFish.Client.Polling
 
             if (!_terminal)
             {
+                SendCodecResyncs();
                 RunHeartbeat();
             }
 
@@ -198,6 +209,9 @@ namespace SignalFish.Client.Polling
         public ValueTask DisposeAsync()
         {
             Teardown(new TransportClose(0));
+
+            // Teardown already cleared the codec state; this releases the rest.
+            _deliveryGate.Dispose();
             return default;
         }
 
@@ -218,10 +232,14 @@ namespace SignalFish.Client.Polling
                 The requested encoding and capabilities ride the wire: the
                 gate resolves them against ProtocolInfo's advertisement.
             */
-            _deliveryGate.NoteRequestedFormat(message.GameDataFormat);
-            _deliveryGate.NoteRequestedCapabilities(message.RequestedCapabilities);
+            AuthenticateMessage handshake = GameDataCodecNegotiation.ApplyRequest(
+                message,
+                _options.GameDataCodecs
+            );
+            _deliveryGate.NoteRequestedFormat(handshake.GameDataFormat);
+            _deliveryGate.NoteRequestedCapabilities(handshake.RequestedCapabilities);
             _sendBuffer.Reset();
-            EnvelopeWriter.WriteAuthenticate(_sendBuffer, message);
+            EnvelopeWriter.WriteAuthenticate(_sendBuffer, handshake);
             DispatchEncodedFrame();
             return CommandSend.Admitted;
         }
@@ -629,6 +647,62 @@ namespace SignalFish.Client.Polling
             {
                 _events.TryEnqueue(translated.Event);
             }
+
+            if (translated.MoreEvents is not null)
+            {
+                int regularEventCap = _options.EventCapacity - 2;
+                for (int i = 0; i < translated.MoreEvents.Count; i++)
+                {
+                    if (_backlog.Count > 0 || _events.Count >= regularEventCap)
+                    {
+                        _backlog.Enqueue(translated.MoreEvents[i]);
+                    }
+                    else
+                    {
+                        _events.TryEnqueue(translated.MoreEvents[i]);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Moves backlogged batch events into the ring, oldest first, while
+        /// it has room (the terminal <c>Disconnected</c> queues behind
+        /// them).
+        /// </summary>
+        private void DrainBacklog(int regularEventCap)
+        {
+            while (_backlog.Count > 0)
+            {
+                // The terminal Disconnected may take a reserved slot.
+                bool terminal = _backlog.Peek().Kind == PollEventKind.Disconnected;
+                if (!terminal && _events.Count >= regularEventCap)
+                {
+                    return;
+                }
+
+                if (!_events.TryEnqueue(_backlog.Peek()))
+                {
+                    return;
+                }
+
+                _backlog.Dequeue();
+            }
+        }
+
+        /// <summary>
+        /// Sends a <c>GameDataCodecResync</c> for every stream recovery that
+        /// asks (a new one, or one whose last request is a second old).
+        /// </summary>
+        private void SendCodecResyncs()
+        {
+            long now = _clock.ElapsedMilliseconds;
+            while (_deliveryGate.TryTakeCodecResync(now, out uint senderIndex))
+            {
+                _sendBuffer.Reset();
+                EnvelopeWriter.WriteGameDataCodecResync(_sendBuffer, senderIndex);
+                DispatchEncodedFrame();
+            }
         }
 
         private bool TryTakeFrame(out TransportFrame frame)
@@ -768,7 +842,16 @@ namespace SignalFish.Client.Polling
             _terminal = true;
             _deliveryGate.ObserveTerminal();
             _machine.Apply(SessionEvent.From(SessionEventKind.Disconnected));
-            _events.TryEnqueue(PollEvent.Disconnected(close));
+            if (_backlog.Count > 0)
+            {
+                // Last, behind the batch events still waiting for the ring.
+                _backlog.Enqueue(PollEvent.Disconnected(close));
+            }
+            else
+            {
+                _events.TryEnqueue(PollEvent.Disconnected(close));
+            }
+
             _ = DisposeTransportQuietlyAsync();
         }
 

@@ -62,6 +62,11 @@ guard consuming code with `#if UNITY_WEBGL`.
   accept explicit overrides.
 - **64 KiB send cap** (`DefaultOutboundCapBytes`, the server inbound
   limit), mirroring `WebSocketTransport`.
+- **Game-data codecs are unverified on WebGL.** The bundled
+  `ZstdSharp.dll` is managed and starts no threads, but no WebGL build
+  has run it yet. To keep a WebGL player off codecs, pass
+  `WithGameDataCodecs(false)` on its client options (see
+  [Unity](unity.md#bundled-zstd)).
 - **Poll contract.** One queued message per call: `n > 0` bytes copied,
   `0` empty, `-1` terminal close (the observed wire code), `-2` the next
   message does not fit the buffer (grow and retry; whole messages only —

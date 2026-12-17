@@ -26,11 +26,11 @@ namespace SignalFish.Client.Tests
     /// the format is <c>docs/protocol.md</c> "Compact game data" at the
     /// same commit (file SHA-256
     /// <c>7d4d0827b0a95b4a1bc0a55c8bfb9ec55c4fd079a3be8db53705bdc27d245ec2</c>).
-    /// Deliberate differences, until the codec section lands (#174): this
-    /// decoder refuses X = 1 as a reserved bit (after the kind, class, and
-    /// addressed rules), so every codec-section golden is pinned as that
-    /// refusal; the token-binding tag golden does not apply (this SDK has
-    /// no token binding).
+    /// The codec-section goldens and refusals (#174) come from the same
+    /// file at the same SHA-256 (they landed in <c>e07fd8a5</c>, before
+    /// that commit; unchanged through <c>389e1f69</c>) and
+    /// <c>docs/protocol.md</c> "Game-data codecs". Deliberate difference: the token-binding tag golden does
+    /// not apply (this SDK has no token binding).
     /// </remarks>
     [TestFixture]
     public sealed class CompactGameDataGoldenTests
@@ -57,21 +57,20 @@ namespace SignalFish.Client.Tests
                 uint index = (uint)Value(4);
                 if (Next() % 4 == 0)
                 {
-                    return CompactGameDataFrame.ServerAddressed(
-                        encoding,
-                        index,
-                        sequence,
-                        Payload()
+                    return MaybeCodec(
+                        CompactGameDataFrame.ServerAddressed(encoding, index, sequence, Payload())
                     );
                 }
 
-                return CompactGameDataFrame.ServerBroadcast(
-                    encoding,
-                    Classes[Next() % Classes.Length],
-                    (uint)Value(4),
-                    index,
-                    sequence,
-                    Payload()
+                return MaybeCodec(
+                    CompactGameDataFrame.ServerBroadcast(
+                        encoding,
+                        Classes[Next() % Classes.Length],
+                        (uint)Value(4),
+                        index,
+                        sequence,
+                        Payload()
+                    )
                 );
             }
 
@@ -80,17 +79,56 @@ namespace SignalFish.Client.Tests
                 GameDataFormatToken encoding = Encodings[Next() % Encodings.Length];
                 if (Next() % 4 == 0)
                 {
-                    return CompactGameDataFrame.ClientAddressed(
+                    return MaybeCodec(
+                        CompactGameDataFrame.ClientAddressed(encoding, (uint)Value(4), Payload())
+                    );
+                }
+
+                return MaybeCodec(
+                    CompactGameDataFrame.ClientBroadcast(
                         encoding,
+                        Classes[Next() % Classes.Length],
                         (uint)Value(4),
+                        Payload()
+                    )
+                );
+            }
+
+            /// <summary>
+            /// Half the frames keep their payload; the rest get a codec
+            /// section the shape allows (a stream only on a reliable
+            /// broadcast) and a body.
+            /// </summary>
+            private CompactGameDataFrame MaybeCodec(CompactGameDataFrame frame)
+            {
+                int choice = Next() % 6;
+                if (choice < 3)
+                {
+                    return frame;
+                }
+
+                bool batch = Next() % 2 == 0;
+                bool reliableBroadcast =
+                    frame.Kind == CompactFrameKind.Broadcast
+                    && frame.Class == GameDataClass.Reliable;
+                if (choice == 3 || !reliableBroadcast)
+                {
+                    return frame.WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.Zstd, batch),
                         Payload()
                     );
                 }
 
-                return CompactGameDataFrame.ClientBroadcast(
-                    encoding,
-                    Classes[Next() % Classes.Length],
-                    (uint)Value(4),
+                if (choice == 4)
+                {
+                    return frame.WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.ZstdStream, batch),
+                        Payload()
+                    );
+                }
+
+                return frame.WithCodec(
+                    CompactCodecSection.Reset(GameDataCodec.ZstdStream, (uint)Value(4), batch),
                     Payload()
                 );
             }
@@ -175,6 +213,8 @@ namespace SignalFish.Client.Tests
             new KeyValuePair<ulong, string>(uint.MaxValue, "ff ff ff ff 0f"),
             new KeyValuePair<ulong, string>(ulong.MaxValue, "ff ff ff ff ff ff ff ff ff 01"),
         };
+
+        private static readonly byte[] OpaqueBody = { 0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01 };
 
         /*
             ------------------------------------------------------------------
@@ -664,25 +704,35 @@ namespace SignalFish.Client.Tests
         [TestCase((byte)0x84)]
         [TestCase((byte)0x88)]
         [TestCase((byte)0x8c)]
-        public void XBitIsAReservedBitWithoutCodecs(byte header)
+        public void XBitWithoutACodecByteIsAMissingCodec(byte header)
         {
             AssertServerRefusal(
                 Hex(new[] { header, (byte)0x03, (byte)0x2b }),
-                CompactFrameError.ReservedBit,
-                default
+                CompactFrameError.Missing,
+                CompactField.Codec
             );
-            AssertClientRefusal(Hex(new[] { header }), CompactFrameError.ReservedBit, default);
+            AssertClientRefusal(
+                Hex(new[] { header }),
+                CompactFrameError.Missing,
+                CompactField.Codec
+            );
+            Assert.That(
+                ClientRefusal(Hex(new[] { header })).ToString(),
+                Is.EqualTo("compact frame has no codec")
+            );
         }
 
         [Test]
-        public void HeaderRulesComeBeforeTheXBit()
+        public void HeaderRulesComeBeforeTheCodecSection()
         {
-            // The server's old refusal example; with codecs it names a codec byte.
-            AssertClientRefusal("80 07", CompactFrameError.ReservedBit, default);
+            // The server's old reserved-bit example now names a codec byte with reserved bits.
+            AssertClientRefusal("80 07", CompactFrameError.CodecReservedBits, CompactField.Codec);
             CompactFrameRefusal kind = ServerRefusal("ff");
             Assert.That(kind.Error, Is.EqualTo(CompactFrameError.ReservedKind));
             Assert.That(kind.Kind, Is.EqualTo((byte)7));
             AssertClientRefusal("83 00", CompactFrameError.ReservedClass, default);
+            AssertClientRefusal("93 00", CompactFrameError.ReservedClass, default);
+            AssertClientRefusal("95 02 00", CompactFrameError.AddressedNotReliable, default);
         }
 
         [Test]
@@ -792,57 +842,323 @@ namespace SignalFish.Client.Tests
 
         /*
             ------------------------------------------------------------------
-            Codec-section goldens (#2057): refused until #174
+            Codec-section goldens (#2057, #174)
             ------------------------------------------------------------------
         */
 
-        [TestCase("84 03 2b 00 28 b5 2f fd 00 01")]
-        [TestCase("85 03 2b 07 00 28 b5 2f fd 00 01")]
-        [TestCase("82 03 2b 00 28 b5 2f fd 00 01")]
-        [TestCase("84 03 2c 30 05 28 b5 2f fd 00 01")]
-        [TestCase("84 03 2d 20 01 02")]
-        [TestCase("80 03 2e 30 ac 02")]
-        [TestCase("94 03 09 00 28 b5 2f fd 00 01")]
-        [TestCase("84 03 2b 08 28 b5 2f fd 00 01")]
-        [TestCase("84 03 2c 38 05 28 b5 2f fd 00 01")]
-        [TestCase("84 03 2b 01 05")]
-        [TestCase("84 03 2b 50 05")]
-        [TestCase("84 03 2b 10 05")]
-        [TestCase("84 03 2b 30")]
-        [TestCase("85 03 2b 07 20")]
-        [TestCase("86 03 2b 30 05")]
-        [TestCase("94 03 09 20")]
-        public void ServerCodecSectionFramesAreRefusedAsAReservedBit(string wire)
+        [Test]
+        public void ServerCodecFramesMatchTheGoldens()
         {
-            AssertServerRefusal(wire, CompactFrameError.ReservedBit, default);
-            Assert.That(
-                ServerRefusal(wire).ToString(),
-                Is.EqualTo("compact frame header has the reserved bit set")
+            CompactCodecSection zstd = CompactCodecSection.Plain(GameDataCodec.Zstd);
+            CompactCodecSection stream = CompactCodecSection.Plain(GameDataCodec.ZstdStream);
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Reliable, 0, 43).WithCodec(zstd, OpaqueBody),
+                "84 03 2b 00 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Latest, 7, 43).WithCodec(zstd, OpaqueBody),
+                "85 03 2b 07 00 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                CompactGameDataFrame
+                    .ServerBroadcast(
+                        GameDataFormatToken.Json,
+                        GameDataClass.Volatile,
+                        0,
+                        3,
+                        43,
+                        default
+                    )
+                    .WithCodec(zstd, OpaqueBody),
+                "82 03 2b 00 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Reliable, 0, 44)
+                    .WithCodec(CompactCodecSection.Reset(GameDataCodec.ZstdStream, 5), OpaqueBody),
+                "84 03 2c 30 05 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Reliable, 0, 45)
+                    .WithCodec(stream, new byte[] { 1, 2 }),
+                "84 03 2d 20 01 02"
+            );
+            AssertServerGolden(
+                CompactGameDataFrame
+                    .ServerBroadcast(
+                        GameDataFormatToken.Json,
+                        GameDataClass.Reliable,
+                        0,
+                        3,
+                        46,
+                        default
+                    )
+                    .WithCodec(CompactCodecSection.Reset(GameDataCodec.ZstdStream, 300), default),
+                "80 03 2e 30 ac 02"
+            );
+            AssertServerGolden(
+                CompactGameDataFrame
+                    .ServerAddressed(GameDataFormatToken.MessagePack, 3, 9, default)
+                    .WithCodec(zstd, OpaqueBody),
+                "94 03 09 00 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Reliable, 0, 43)
+                    .WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true),
+                        OpaqueBody
+                    ),
+                "84 03 2b 08 28 b5 2f fd 00 01"
+            );
+            AssertServerGolden(
+                ServerBroadcastFrame(GameDataClass.Reliable, 0, 44)
+                    .WithCodec(
+                        CompactCodecSection.Reset(GameDataCodec.ZstdStream, 5, batch: true),
+                        OpaqueBody
+                    ),
+                "84 03 2c 38 05 28 b5 2f fd 00 01"
             );
         }
 
-        [TestCase("84 28 01 02")]
-        [TestCase("94 02 08 28 b5 2f fd 00 01")]
-        [TestCase("84 00 28 b5 2f fd 00 01")]
-        [TestCase("84 30 ac 02 28 b5 2f fd 00 01")]
-        [TestCase("84 20 01 02")]
-        [TestCase("89 07 00 28 b5 2f fd 00 01")]
-        [TestCase("94 02 00 28 b5 2f fd 00 01")]
-        [TestCase("84 41")]
-        [TestCase("84 50")]
-        [TestCase("84 10 05")]
-        [TestCase("84 30")]
-        [TestCase("84 30 80")]
-        [TestCase("84 30 80 00")]
-        [TestCase("84 30 ff ff ff ff 10")]
-        [TestCase("84 30 00")]
+        [Test]
+        public void ClientCodecFramesMatchTheGoldens()
+        {
+            CompactCodecSection zstd = CompactCodecSection.Plain(GameDataCodec.Zstd);
+            AssertClientGolden(
+                ClientBroadcastFrame(GameDataClass.Reliable)
+                    .WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.ZstdStream, batch: true),
+                        new byte[] { 1, 2 }
+                    ),
+                "84 28 01 02"
+            );
+            AssertClientGolden(
+                CompactGameDataFrame
+                    .ClientAddressed(GameDataFormatToken.MessagePack, 2, default)
+                    .WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.Zstd, batch: true),
+                        OpaqueBody
+                    ),
+                "94 02 08 28 b5 2f fd 00 01"
+            );
+            AssertClientGolden(
+                ClientBroadcastFrame(GameDataClass.Reliable).WithCodec(zstd, OpaqueBody),
+                "84 00 28 b5 2f fd 00 01"
+            );
+            AssertClientGolden(
+                ClientBroadcastFrame(GameDataClass.Reliable)
+                    .WithCodec(
+                        CompactCodecSection.Reset(GameDataCodec.ZstdStream, 300),
+                        OpaqueBody
+                    ),
+                "84 30 ac 02 28 b5 2f fd 00 01"
+            );
+            AssertClientGolden(
+                ClientBroadcastFrame(GameDataClass.Reliable)
+                    .WithCodec(
+                        CompactCodecSection.Plain(GameDataCodec.ZstdStream),
+                        new byte[] { 1, 2 }
+                    ),
+                "84 20 01 02"
+            );
+            AssertClientGolden(
+                CompactGameDataFrame
+                    .ClientBroadcast(GameDataFormatToken.Rkyv, GameDataClass.Latest, 7, default)
+                    .WithCodec(zstd, OpaqueBody),
+                "89 07 00 28 b5 2f fd 00 01"
+            );
+            AssertClientGolden(
+                CompactGameDataFrame
+                    .ClientAddressed(GameDataFormatToken.MessagePack, 2, default)
+                    .WithCodec(zstd, OpaqueBody),
+                "94 02 00 28 b5 2f fd 00 01"
+            );
+        }
+
+        [Test]
+        public void ADecodedCodecFrameNamesItsSection()
+        {
+            CompactGameDataFrame frame = DecodeServer(Unhex("84 03 2c 38 05 28 b5 2f fd 00 01"));
+            Assert.That(frame.HasCodec, Is.True);
+            Assert.That(frame.Codec.Codec, Is.EqualTo(GameDataCodec.ZstdStream));
+            Assert.That(frame.Codec.IsReset, Is.True);
+            Assert.That(frame.Codec.Basis, Is.EqualTo(5u));
+            Assert.That(frame.Codec.IsBatch, Is.True);
+            Assert.That(frame.Codec.Length, Is.EqualTo(2));
+            Assert.That(Hex(frame.Payload.Span), Is.EqualTo("28b52ffd0001"));
+            Assert.That(frame.Sequence, Is.EqualTo(44ul));
+            CompactGameDataFrame zero = DecodeClient(Unhex("84 30 00"));
+            Assert.That(zero.Codec.IsReset, Is.True);
+            Assert.That(zero.Codec.Basis, Is.Zero);
+            Assert.That(zero.Payload.IsEmpty, Is.True);
+            CompactGameDataFrame plain = DecodeServer(Unhex("04 03 2b 01"));
+            Assert.That(plain.HasCodec, Is.False);
+            Assert.That(plain.Codec, Is.EqualTo(default(CompactCodecSection)));
+        }
+
+        [TestCase((byte)0x80)]
+        [TestCase((byte)0x84)]
+        [TestCase((byte)0x88)]
+        [TestCase((byte)0x8c)]
+        public void ACodecFrameWithoutItsCodecByteIsRefused(byte header)
+        {
+            AssertServerRefusal(
+                Hex(new[] { header, (byte)0x03, (byte)0x2b }),
+                CompactFrameError.Missing,
+                CompactField.Codec
+            );
+        }
+
+        [Test]
+        public void EveryCodecByteWithAReservedBitIsRefused()
+        {
+            foreach (byte codec in new byte[] { 0x00, 0x20, 0x30 })
+            {
+                for (int low = 1; low <= 7; low++)
+                {
+                    byte value = (byte)(codec | low);
+                    AssertClientRefusal(
+                        Hex(new[] { (byte)0x84, value, (byte)0x05 }),
+                        CompactFrameError.CodecReservedBits,
+                        CompactField.Codec
+                    );
+                    AssertServerRefusal(
+                        Hex(new byte[] { 0x84, 0x03, 0x2b, value, 0x05 }),
+                        CompactFrameError.CodecReservedBits,
+                        CompactField.Codec
+                    );
+                }
+            }
+        }
+
+        [Test]
+        public void ReservedCodecIdsAreRefusedWithOrWithoutAReset()
+        {
+            for (int id = 2; id <= 7; id++)
+            {
+                foreach (byte reset in new byte[] { 0x00, 0x10 })
+                {
+                    byte value = (byte)((id << 5) | reset);
+                    CompactFrameRefusal client = ClientRefusal(
+                        Hex(new[] { (byte)0x84, value, (byte)0x05 })
+                    );
+                    Assert.That(client.Error, Is.EqualTo(CompactFrameError.ReservedCodec));
+                    Assert.That(client.Kind, Is.EqualTo((byte)id));
+                    Assert.That(
+                        client.ToString(),
+                        Is.EqualTo("compact frame codec id " + id + " is reserved")
+                    );
+                    CompactFrameRefusal server = ServerRefusal(
+                        Hex(new byte[] { 0x84, 0x03, 0x2b, value, 0x05 })
+                    );
+                    Assert.That(server.Error, Is.EqualTo(CompactFrameError.ReservedCodec));
+                }
+            }
+        }
+
+        [Test]
+        public void ResetsAndBasisVarintsFollowTheReferenceRules()
+        {
+            AssertServerRefusal(
+                "84 03 2b 10 05",
+                CompactFrameError.ResetOnStatelessCodec,
+                CompactField.Codec
+            );
+            AssertClientRefusal(
+                "84 10 05",
+                CompactFrameError.ResetOnStatelessCodec,
+                CompactField.Codec
+            );
+            Assert.That(
+                ClientRefusal("84 10 05").ToString(),
+                Is.EqualTo("compact frame resets a stateless codec")
+            );
+            AssertServerRefusal("84 03 2b 30", CompactFrameError.Missing, CompactField.Basis);
+            AssertClientRefusal("84 30", CompactFrameError.Missing, CompactField.Basis);
+            AssertClientRefusal("84 30 80", CompactFrameError.Truncated, CompactField.Basis);
+            AssertClientRefusal("84 30 80 00", CompactFrameError.NonMinimal, CompactField.Basis);
+            AssertClientRefusal(
+                "84 30 ff ff ff ff 10",
+                CompactFrameError.Overflow,
+                CompactField.Basis
+            );
+            Assert.That(
+                ClientRefusal("84 30").ToString(),
+                Is.EqualTo("compact frame has no basis")
+            );
+        }
+
+        [TestCase("85 03 2b 07 20")]
+        [TestCase("85 03 2b 07 30 05")]
+        [TestCase("86 03 2b 20")]
+        [TestCase("86 03 2b 30 05")]
+        [TestCase("94 03 09 20")]
+        [TestCase("94 03 09 30 05")]
+        public void ServerStreamSectionsNeedAReliableBroadcast(string wire)
+        {
+            AssertServerRefusal(
+                wire,
+                CompactFrameError.StatefulCodecNotReliableBroadcast,
+                CompactField.Codec
+            );
+            Assert.That(
+                ServerRefusal(wire).ToString(),
+                Is.EqualTo("a stateful codec needs a reliable broadcast frame")
+            );
+        }
+
+        [TestCase("85 07 20")]
         [TestCase("85 07 30 05")]
         [TestCase("86 20")]
-        [TestCase("86 10 05")]
+        [TestCase("86 30 05")]
+        [TestCase("94 02 20")]
         [TestCase("94 02 30 05")]
-        public void ClientCodecSectionFramesAreRefusedAsAReservedBit(string wire)
+        public void ClientStreamSectionsNeedAReliableBroadcast(string wire)
         {
-            AssertClientRefusal(wire, CompactFrameError.ReservedBit, default);
+            AssertClientRefusal(
+                wire,
+                CompactFrameError.StatefulCodecNotReliableBroadcast,
+                CompactField.Codec
+            );
+        }
+
+        [Test]
+        public void CodecSectionRulesApplyInTheReferenceOrder()
+        {
+            AssertClientRefusal("84 41", CompactFrameError.CodecReservedBits, CompactField.Codec);
+            CompactFrameRefusal reserved = ClientRefusal("84 50");
+            Assert.That(reserved.Error, Is.EqualTo(CompactFrameError.ReservedCodec));
+            Assert.That(reserved.Kind, Is.EqualTo((byte)2));
+            AssertClientRefusal(
+                "86 10 05",
+                CompactFrameError.ResetOnStatelessCodec,
+                CompactField.Codec
+            );
+            AssertClientRefusal("86 30", CompactFrameError.Missing, CompactField.Basis);
+            Assert.That(ClientRefusal("84 41").IsCodecSection, Is.True);
+            Assert.That(ClientRefusal("86 30").IsCodecSection, Is.True);
+            Assert.That(ClientRefusal("85").IsCodecSection, Is.False);
+        }
+
+        [Test]
+        public void AStreamSectionCannotJoinAFrameThatIsNotAReliableBroadcast()
+        {
+            CompactCodecSection stream = CompactCodecSection.Plain(GameDataCodec.ZstdStream);
+            Assert.Throws<ArgumentException>(() =>
+                ClientBroadcastFrame(GameDataClass.Latest).WithCodec(stream, default)
+            );
+            Assert.Throws<ArgumentException>(() =>
+                CompactGameDataFrame
+                    .ClientAddressed(GameDataFormatToken.MessagePack, 2, default)
+                    .WithCodec(stream, default)
+            );
+            Assert.Throws<ArgumentException>(() =>
+                CompactCodecSection.Reset(GameDataCodec.Zstd, 1)
+            );
+            Assert.That(CompactCodecSection.MaxLength, Is.EqualTo(6));
+            Assert.That(
+                CompactCodecSection.Reset(GameDataCodec.ZstdStream, uint.MaxValue).Length,
+                Is.EqualTo(CompactCodecSection.MaxLength)
+            );
         }
 
         [Test]
@@ -928,7 +1244,8 @@ namespace SignalFish.Client.Tests
         [TestCase("00", DecodeError.Truncated, 1)]
         [TestCase("00 03 ac", DecodeError.Truncated, 3)]
         [TestCase("ff", DecodeError.RefusedHeader, 0)]
-        [TestCase("80 03 2b", DecodeError.RefusedHeader, 0)]
+        [TestCase("80 03 2b 01", DecodeError.RefusedHeader, 3)]
+        [TestCase("80 03 2b", DecodeError.Truncated, 3)]
         [TestCase("00 80 00 01", DecodeError.InvalidVarint, 2)]
         [TestCase("00 00 80 80 80 80 80 80 80 80 80 02", DecodeError.InvalidVarint, 11)]
         [TestCase("00 03 00 7b 7d", DecodeError.InvalidFieldValue, 2)]
@@ -1126,6 +1443,46 @@ namespace SignalFish.Client.Tests
             return refusal;
         }
 
+        private static CompactGameDataFrame ServerBroadcastFrame(
+            GameDataClass classification,
+            uint key,
+            ulong seq
+        )
+        {
+            return CompactGameDataFrame.ServerBroadcast(
+                GameDataFormatToken.MessagePack,
+                classification,
+                key,
+                3,
+                seq,
+                default
+            );
+        }
+
+        private static CompactGameDataFrame ClientBroadcastFrame(GameDataClass classification)
+        {
+            return CompactGameDataFrame.ClientBroadcast(
+                GameDataFormatToken.MessagePack,
+                classification,
+                0,
+                default
+            );
+        }
+
+        private static CompactGameDataFrame DecodeClient(byte[] wire)
+        {
+            Assert.That(
+                CompactGameDataFrame.TryDecodeClient(
+                    wire,
+                    out CompactGameDataFrame frame,
+                    out CompactFrameRefusal refusal
+                ),
+                Is.True,
+                refusal.ToString()
+            );
+            return frame;
+        }
+
         private static CompactGameDataFrame DecodeServer(byte[] wire)
         {
             Assert.That(
@@ -1184,6 +1541,7 @@ namespace SignalFish.Client.Tests
                 && actual.Key == expected.Key
                 && actual.Index == expected.Index
                 && actual.Sequence == expected.Sequence
+                && actual.Codec == expected.Codec
                 && actual.Payload.Span.SequenceEqual(expected.Payload.Span);
         }
 

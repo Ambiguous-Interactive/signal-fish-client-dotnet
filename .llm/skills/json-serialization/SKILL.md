@@ -17,7 +17,8 @@ package.
 
 - netstandard2.1 + Unity 2021.2+ compatibility without shipping a JSON
   library (see [unity-compatibility](../unity-compatibility/SKILL.md)).
-- Zero dependencies is a locked project decision; zero reflection keeps
+- The JSON layer carries no dependency (the library's one allowlisted
+  package is the zstd port behind game-data codecs); zero reflection keeps
   IL2CPP stripping a non-issue.
 - Allocation discipline: no per-call strings, options, or intermediate
   document allocations on hot paths (idle-cost rules in
@@ -105,7 +106,7 @@ a valid value; absence is not.
 
 Game data payloads may negotiate `game_data_formats: ["message_pack"]`.
 The control-plane envelope stays JSON. The MessagePack payload codec is out
-of scope for 0.1.0; if added later it must pass the zero-dependency and
+of scope for 0.1.0; if added later it must pass the dependency allowlist and
 [unity-compatibility](../unity-compatibility/SKILL.md) bar.
 
 ## Debugging decode failures

@@ -1,13 +1,27 @@
 <#
 .SYNOPSIS
-    Enforces the zero-dependency decision for the shipped client library.
+    Enforces the dependency allowlist for the shipped client library.
 
 .DESCRIPTION
-    PLAN.md locks "ZERO NuGet deps" for src/SignalFish.Client (Unity and
-    other engine consumers may not be able to pull in packages). This linter
-    fails when any project under src/ declares a PackageReference (or a
-    legacy dotnet.cliartifact-style package reference). Test-only tooling
-    dependencies (tests/) are out of scope.
+    The client library (src/SignalFish.Client) started under a locked
+    "ZERO NuGet deps" decision: Unity and other engine consumers cannot
+    restore packages, so everything a package brings must be carried into
+    the player by hand. The rule stays, with one owner-approved exception
+    (issue #174, 2026-12-17): ZstdSharp.Port, the managed zstd port behind
+    the game-data codecs. NuGet consumers get it as a transitive
+    dependency; the Unity package bundles its netstandard2.1 DLL (and the
+    System.Runtime.CompilerServices.Unsafe DLL it needs) in Plugins, and
+    scripts/sync-unity-package.ps1 -Check verifies the bundle against the
+    pinned version.
+
+    This linter fails when any project under src/ declares a
+    PackageReference whose id is not on the exact allowlist below
+    (ordinal, case-sensitive id match), or an allowed reference without a
+    Version. PrivateAssets="all" build-time tools (MinVer, in
+    Directory.Build.targets) never reach consumers and live outside src/.
+    Test-only tooling dependencies (tests/) are out of scope. Adding an
+    id to the allowlist is an owner decision: every entry must ship in the
+    Unity package too.
 
 .PARAMETER RepoRoot
     Repository root. Defaults to the parent of the scripts directory.
@@ -33,6 +47,11 @@ Set-StrictMode -Version Latest
 if (-not $RepoRoot) {
     $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
+
+# The exact allowlist (package id, ordinal match). Owner decision, issue
+# #174: the game-data codecs need zstd, and a managed port keeps the
+# library free of native binaries.
+$allowedPackages = [string[]]@('ZstdSharp.Port')
 
 function Resolve-TargetPath {
     param([string]$Path)
@@ -84,14 +103,23 @@ foreach ($target in $targets) {
     # Any element named PackageReference anywhere in the project file,
     # including inside conditions and ItemDefinitionGroups.
     $packageRefs = @($project.SelectNodes('//*[local-name() = "PackageReference"]'))
+    $allowedCount = 0
     foreach ($ref in $packageRefs) {
         $include = $ref.GetAttribute('Include')
         $version = $ref.GetAttribute('Version')
-        $violations.Add("$relative : PackageReference '$include' $version - the client library must stay dependency-free (locked decision; vendored hand-rolled codec instead).")
+        if ($allowedPackages -cnotcontains $include) {
+            $violations.Add("$relative : PackageReference '$include' $version - the client library allows only $($allowedPackages -join ', ') (locked decision; every dependency must also ship in the Unity package).")
+            continue
+        }
+        if ([string]::IsNullOrWhiteSpace($version)) {
+            $violations.Add("$relative : PackageReference '$include' has no Version - the allowed dependency must be pinned (the Unity bundle is checked against it).")
+            continue
+        }
+        $allowedCount++
     }
 
-    if ($VerboseOutput -and $packageRefs.Count -eq 0) {
-        Write-Host "ok $relative (0 package references)"
+    if ($VerboseOutput -and $packageRefs.Count -eq $allowedCount) {
+        Write-Host "ok $relative ($allowedCount allowed package reference(s))"
     }
 }
 
@@ -103,6 +131,6 @@ if ($violations.Count -gt 0) {
     exit 1
 }
 if ($VerboseOutput) {
-    Write-Host "lint-zero-dependencies passed: checked $checkedCount project(s), 0 package references."
+    Write-Host "lint-zero-dependencies passed: checked $checkedCount project(s), only allowlisted package references."
 }
 exit 0

@@ -31,7 +31,7 @@ namespace SignalFish.Client.V3
     /// reshaped engine API cannot see). Fed from <c>FramePipeline</c>, the
     /// one translate point both drivers call.
     /// </summary>
-    internal sealed class DeliveryGate
+    internal sealed class DeliveryGate : IDisposable
     {
         /// <summary>
         /// True while the quarantine policy suppresses the room's game
@@ -77,6 +77,26 @@ namespace SignalFish.Client.V3
         /// <summary>Gets the room's compact sender-index table (empty unless compact frames were negotiated).</summary>
         internal SenderIndexTable SenderIndexes => _senderIndexes;
 
+        /// <summary>
+        /// Gets whether this connection negotiated <c>game_data_codecs</c>:
+        /// <c>ProtocolInfo</c> echoed the requested capability beside
+        /// <c>compact_game_data</c> and accepted at least one codec.
+        /// </summary>
+        internal bool IsGameDataCodecsNegotiated => _codecs.IsNegotiated;
+
+        /// <summary>Gets the codecs this connection accepted (empty unless negotiated).</summary>
+        internal GameDataCodecSet AcceptedGameDataCodecs => _codecs.Accepted;
+
+        /// <summary>
+        /// Gets the decoded-size cap of a codec body:
+        /// <c>ProtocolInfo.max_outbound_message_size</c>, or 8 MiB when the
+        /// server names none. It applies to codec bodies only.
+        /// </summary>
+        internal int CodecDecodeCap => _codecDecodeCap;
+
+        /// <summary>Gets the connection's codec state (tests and the frame pipeline).</summary>
+        internal GameDataCodecs Codecs => _codecs;
+
         private readonly DeliveryViolationPolicy _policy;
         private readonly SenderIndexTable _senderIndexes = new SenderIndexTable();
         private DeliveryAccountability _engine = new DeliveryAccountability(false);
@@ -89,11 +109,20 @@ namespace SignalFish.Client.V3
         private GameDataFormatToken _negotiatedFormat = GameDataFormatToken.Json;
         private bool _compactRequested;
         private bool _compactGameData;
+        private readonly GameDataCodecs _codecs = new GameDataCodecs();
+        private bool _codecsRequested;
+        private int _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
 
         /// <summary>Initializes the gate with the configured policy (default quarantine).</summary>
         internal DeliveryGate(DeliveryViolationPolicy policy)
         {
             _policy = policy;
+        }
+
+        /// <summary>Releases the codec encoders and decoders.</summary>
+        public void Dispose()
+        {
+            _codecs.Dispose();
         }
 
         /// <summary>
@@ -182,6 +211,12 @@ namespace SignalFish.Client.V3
                     requestedCapabilities,
                     SignalFishClientInfo.CompactGameDataCapability
                 );
+            _codecsRequested =
+                requestedCapabilities is not null
+                && ContainsToken(
+                    requestedCapabilities,
+                    SignalFishClientInfo.GameDataCodecsCapability
+                );
         }
 
         /// <summary>
@@ -222,6 +257,31 @@ namespace SignalFish.Client.V3
             out string? refusal
         )
         {
+            return OnProtocolInfo(
+                negotiatedProtocolVersion,
+                gameDataFormats,
+                capabilities,
+                null,
+                null,
+                out refusal
+            );
+        }
+
+        /// <summary>
+        /// The full <c>ProtocolInfo</c> feed: as above, plus the
+        /// <c>game_data_codecs</c> negotiation (the echo must answer this
+        /// connection's request, ride <c>compact_game_data</c>, and list a
+        /// non-empty accepted set) and the codec decode cap.
+        /// </summary>
+        internal bool OnProtocolInfo(
+            uint? negotiatedProtocolVersion,
+            IReadOnlyList<string>? gameDataFormats,
+            IReadOnlyList<string>? capabilities,
+            GameDataCodecSet? gameDataCodecs,
+            uint? maxOutboundMessageSize,
+            out string? refusal
+        )
+        {
             refusal = null;
             bool negotiatedV3 = (negotiatedProtocolVersion ?? 0) >= 3;
             bool compactEchoed =
@@ -240,6 +300,25 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
+            bool codecsEchoed =
+                capabilities is not null
+                && ContainsToken(capabilities, SignalFishClientInfo.GameDataCodecsCapability);
+            if (codecsEchoed && !_codecsRequested)
+            {
+                refusal = "lifecycle violation: ProtocolInfo enabled unrequested game_data_codecs";
+                return false;
+            }
+
+            refusal = ValidateCodecEcho(gameDataCodecs, codecsEchoed, compactEchoed);
+            if (refusal != null)
+            {
+                return false;
+            }
+
+            GameDataCodecSet accepted = codecsEchoed
+                ? gameDataCodecs.GetValueOrDefault()
+                : GameDataCodecSet.Empty;
+
             if (_protocolInfoSeen && negotiatedV3 == _protocolV3)
             {
                 /*
@@ -251,6 +330,13 @@ namespace SignalFish.Client.V3
                 {
                     refusal =
                         "lifecycle violation: a repeated ProtocolInfo changed compact_game_data";
+                    return false;
+                }
+
+                if (accepted != _codecs.Accepted)
+                {
+                    refusal =
+                        "lifecycle violation: a repeated ProtocolInfo changed game_data_codecs";
                     return false;
                 }
 
@@ -267,6 +353,15 @@ namespace SignalFish.Client.V3
             _compactGameData = compactEchoed;
             _engine = new DeliveryAccountability(_protocolV3);
             _senderIndexes.Clear();
+            _codecs.ClearConnection();
+            _codecDecodeCap = maxOutboundMessageSize.HasValue
+                ? (int)Math.Min(maxOutboundMessageSize.GetValueOrDefault(), int.MaxValue)
+                : GameDataCodecs.DefaultDecodeCap;
+            if (!accepted.IsEmpty)
+            {
+                _codecs.Negotiate(accepted);
+            }
+
             return true;
         }
 
@@ -394,9 +489,119 @@ namespace SignalFish.Client.V3
                 key,
                 payload
             );
+            if (
+                _codecs.TryEncode(
+                    _negotiatedFormat,
+                    payload.Span,
+                    classification,
+                    _codecDecodeCap,
+                    out CompactCodecSection section,
+                    out byte[] body
+                )
+            )
+            {
+                frame = frame.WithCodec(section, body);
+            }
+
             byte[] wire = new byte[frame.ClientLength];
             frame.WriteClient(wire);
             return wire;
+        }
+
+        /// <summary>
+        /// Makes the next <c>zstd_stream</c> frame a reset after a framed
+        /// stream frame that will never reach the wire.
+        /// </summary>
+        internal void ForceCodecStreamReset()
+        {
+            _codecs.ForceStreamReset();
+        }
+
+        /// <summary>
+        /// Requeues due stream-recovery requests and takes the next one to
+        /// send at <paramref name="now"/> (milliseconds on the driver's
+        /// clock). True names the sender index for a
+        /// <c>GameDataCodecResync</c>.
+        /// </summary>
+        internal bool TryTakeCodecResync(long now, out uint senderIndex)
+        {
+            if (!_codecs.IsNegotiated)
+            {
+                senderIndex = 0;
+                return false;
+            }
+
+            _codecs.PollRecoveries(now);
+            return _codecs.TryTakeResync(now, out senderIndex);
+        }
+
+        /// <summary>The earliest time a stream recovery repeats its request, if any.</summary>
+        internal long? NextCodecDeadline()
+        {
+            return _codecs.IsNegotiated ? _codecs.NextDeadline() : null;
+        }
+
+        /// <summary>
+        /// Whether a stamp repeats one this connection already accepted
+        /// from the sender (the stream decoder skips it).
+        /// </summary>
+        internal bool IsReplayedGameData(Guid fromPlayer, uint? epoch, ulong seq)
+        {
+            return epoch.HasValue
+                && _engine.IsReplayedGameData(fromPlayer, epoch.GetValueOrDefault(), seq);
+        }
+
+        /// <summary>Drops the codec state of every sender index the table retired.</summary>
+        internal void PruneCodecSenders()
+        {
+            if (_codecs.IsNegotiated)
+            {
+                _codecs.RetainSenders(_senderIndexes);
+            }
+        }
+
+        /// <summary>
+        /// A room snapshot this connection applied (<c>RoomJoined</c>,
+        /// <c>Reconnected</c>, <c>SpectatorJoined</c>): the codec room view
+        /// is replaced.
+        /// </summary>
+        internal void EnterCodecRoom(
+            Guid ownId,
+            IReadOnlyList<PlayerInfo>? players,
+            IReadOnlyList<SpectatorInfo>? spectators
+        )
+        {
+            _codecs.EnterRoom(ownId, players, spectators);
+        }
+
+        /// <summary><c>NewSpectatorJoined</c>: the spectator joins the codec room view.</summary>
+        internal void NoteSpectatorJoined(in SpectatorInfo spectator)
+        {
+            _codecs.SpectatorJoined(spectator);
+        }
+
+        /// <summary><c>SpectatorDisconnected</c>: the spectator leaves the codec room view.</summary>
+        internal void NoteSpectatorLeft(Guid spectatorId)
+        {
+            _codecs.SpectatorLeft(spectatorId);
+        }
+
+        /// <summary>
+        /// <c>GameDataCodecResyncRequested</c>: the next stream frame
+        /// resets with a basis of at least <paramref name="by"/>.
+        /// </summary>
+        internal void NoteCodecResyncRequested(uint by)
+        {
+            _codecs.ResyncRequested(by);
+        }
+
+        /// <summary>
+        /// A server <c>Error</c>: the server ends this client's stream at a
+        /// refused codec frame, so the next stream frame resets.
+        /// </summary>
+        internal void NoteServerError()
+        {
+            _codecs.ServerError();
         }
 
         /// <summary>Clears the room-scoped cursors and the quarantine latch (room exit).</summary>
@@ -404,6 +609,7 @@ namespace SignalFish.Client.V3
         {
             _engine.ResetRoom();
             _senderIndexes.Clear();
+            _codecs.LeaveRoom();
             _quarantined = false;
         }
 
@@ -425,6 +631,9 @@ namespace SignalFish.Client.V3
             _compactRequested = false;
             _compactGameData = false;
             _senderIndexes.Clear();
+            _codecsRequested = false;
+            _codecs.ClearConnection();
+            _codecDecodeCap = GameDataCodecs.DefaultDecodeCap;
         }
 
         /// <summary>
@@ -517,6 +726,9 @@ namespace SignalFish.Client.V3
             if (_compactGameData && !verdict.Suppress)
             {
                 _senderIndexes.Join(player, _engine);
+
+                // Before the application sees the event: a codec member makes the next stream frame a reset.
+                _codecs.PlayerJoined(player);
             }
 
             return verdict;
@@ -535,7 +747,9 @@ namespace SignalFish.Client.V3
             );
             if (_compactGameData && !verdict.Suppress)
             {
+                _codecs.PlayerLeft(playerId, _senderIndexes.IndexOf(playerId, epoch));
                 _senderIndexes.Leave(playerId, epoch, _engine);
+                PruneCodecSenders();
             }
 
             return verdict;
@@ -577,7 +791,8 @@ namespace SignalFish.Client.V3
         internal GateVerdict NotePlayerReconnected(
             Guid playerId,
             uint? epoch,
-            uint? senderIndex = null
+            uint? senderIndex = null,
+            PlayerInfo? player = null
         )
         {
             GateVerdict verdict = Settle(
@@ -586,7 +801,9 @@ namespace SignalFish.Client.V3
             );
             if (_compactGameData && !verdict.Suppress)
             {
+                uint? oldIndex = _senderIndexes.LiveIndex(playerId);
                 _senderIndexes.Reconnect(playerId, epoch, senderIndex, _engine);
+                _codecs.PlayerReconnected(playerId, senderIndex, player, oldIndex);
             }
 
             return verdict;
@@ -654,7 +871,36 @@ namespace SignalFish.Client.V3
             );
             if (_compactGameData && !verdict.Suppress)
             {
+                /*
+                    A gap that can hide a stream frame, from a sender whose
+                    stream this client holds, starts a stream recovery: a
+                    later stream frame can depend on a missing one. Only a
+                    withheld frame (unsupported_format) can be a stream
+                    frame: zstd_stream goes only on reliable broadcasts,
+                    and the other reasons omit latest and volatile values,
+                    which a coalescing key can supersede on every tick.
+                */
+                if (_codecs.IsNegotiated && report.Gaps is not null)
+                {
+                    for (int i = 0; i < report.Gaps.Count; i++)
+                    {
+                        DeliveryGap gap = report.Gaps[i];
+                        if (gap.Reason != DeliveryGapReason.UnsupportedFormat)
+                        {
+                            continue;
+                        }
+
+                        uint? index = _senderIndexes.IndexOf(gap.FromPlayer, gap.Epoch);
+                        if (index.HasValue)
+                        {
+                            _codecs.DeliveryGap(index.GetValueOrDefault(), gap.ToSeq);
+                        }
+                    }
+                }
+
+                // A gap report can cover a departed incarnation's tail.
                 _senderIndexes.Sweep(_engine);
+                PruneCodecSenders();
             }
 
             return verdict;
@@ -715,6 +961,74 @@ namespace SignalFish.Client.V3
                 _engine.ObserveUnsupportedFormatError(out string? diagnostic),
                 diagnostic
             );
+        }
+
+        /// <summary>
+        /// The <c>game_data_codecs</c> echo rules: the accepted list rides
+        /// the capability, the capability rides <c>compact_game_data</c>
+        /// and lists the accepted ids, and the list (unknown ids already
+        /// dropped) is not empty. Null means valid.
+        /// </summary>
+        private static string? ValidateCodecEcho(
+            GameDataCodecSet? listed,
+            bool codecsEchoed,
+            bool compactEchoed
+        )
+        {
+            if (!codecsEchoed)
+            {
+                return listed.HasValue
+                    ? "lifecycle violation: ProtocolInfo listed game_data_codecs "
+                        + FormatCodecIds(listed.GetValueOrDefault())
+                        + " without the game_data_codecs capability"
+                    : null;
+            }
+
+            if (!compactEchoed)
+            {
+                return "lifecycle violation: ProtocolInfo enabled game_data_codecs without compact_game_data";
+            }
+
+            if (!listed.HasValue)
+            {
+                return "lifecycle violation: ProtocolInfo enabled game_data_codecs without listing the accepted codec ids";
+            }
+
+            /*
+                Decoding already dropped the ids this client does not know,
+                and it requests every codec it knows: the accepted set is a
+                subset of the request, and must not be empty.
+            */
+            if (listed.GetValueOrDefault().IsEmpty)
+            {
+                return "lifecycle violation: ProtocolInfo accepted no codec among the requested "
+                    + FormatCodecIds(GameDataCodecSet.All);
+            }
+
+            return null;
+        }
+
+        private static string FormatCodecIds(GameDataCodecSet codecs)
+        {
+            System.Text.StringBuilder text = new System.Text.StringBuilder("[");
+            bool first = true;
+            foreach (GameDataCodec codec in new[] { GameDataCodec.Zstd, GameDataCodec.ZstdStream })
+            {
+                if (!codecs.Contains(codec))
+                {
+                    continue;
+                }
+
+                if (!first)
+                {
+                    text.Append(", ");
+                }
+
+                text.Append(GameDataCodecSet.IdOf(codec).ToString(CultureInfo.InvariantCulture));
+                first = false;
+            }
+
+            return text.Append(']').ToString();
         }
 
         private static bool ContainsToken(IReadOnlyList<string> formats, string token)

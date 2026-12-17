@@ -11,11 +11,18 @@ What this repository is built on, who made it, and how it was made.
 
 ## Third-party .NET packages
 
-The shipped library has **zero NuGet dependencies**:
-`src/SignalFish.Client/SignalFish.Client.csproj` declares no
-`PackageReference`. JSON is a hand-rolled UTF-8 codec and queuing is a
-channel-free bounded ring, so nothing needs to be carried into a player
-or a NuGet consumer.
+The shipped library has **one NuGet dependency**, allowed by an owner
+decision (issue #174) and enforced as an exact allowlist by
+`scripts/lint-zero-dependencies.ps1`:
+
+| Package | License | Use |
+|---------|---------|-----|
+| [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) 0.9.1 | MIT (a port of [Zstandard](https://github.com/facebook/zstd), BSD) | Game-data codecs (`zstd`, `zstd_stream`) |
+| [System.Runtime.CompilerServices.Unsafe](https://github.com/dotnet/maintenance-packages) 6.1.0 | MIT | Required by ZstdSharp.Port's netstandard2.1 build |
+
+NuGet consumers get both as transitive dependencies. Everything else is
+in-house: JSON is a hand-rolled UTF-8 codec and queuing is a
+channel-free bounded ring.
 
 The test and benchmark projects reference dev-time-only packages that
 never ship with the library:
@@ -63,12 +70,15 @@ all Signal Fish clients read as one product family.
 
 ## Unity package
 
-The Unity package (`com.ambiguous-interactive.signalfish`) contains no
-third-party code or assets: its `Runtime/` sources mirror
-`src/SignalFish.Client` exactly (enforced by CI), the WebGL plugin in
-`Plugins/SignalFishWebGL/` is authored in this repository, `link.xml`
-and the `PollingDriver` sample are original, and the package ships
-under the repository's MIT license.
+The Unity package (`com.ambiguous-interactive.signalfish`) ships two
+third-party binaries: `Plugins/Dependencies/` bundles the two DLLs
+above, unmodified from their NuGet packages, each next to its license
+(`ZstdSharp.LICENSE.txt` also carries the Zstandard BSD license). The
+rest is original: its `Runtime/` sources mirror `src/SignalFish.Client`
+exactly (enforced by CI), the WebGL plugin in `Plugins/SignalFishWebGL/`
+is authored in this repository, `link.xml` and the `PollingDriver`
+sample are original, and the package ships under the repository's MIT
+license.
 
 ## API parity
 

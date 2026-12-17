@@ -91,10 +91,76 @@ The client refuses a broken frame stream:
 
 | What arrives | Result |
 |--------------|--------|
-| A malformed frame (bad header, truncated or non-minimal varint, zero `seq`) | `DecodeFailed` with `RefusedHeader`, `InvalidVarint`, `InvalidFieldValue`, or `Truncated`. A frame with the codec bit set (`X` = 1) is refused as `RefusedHeader`: this client does not negotiate game-data codecs yet. |
+| A malformed frame (bad header, truncated or non-minimal varint, zero `seq`) | `DecodeFailed` with `RefusedHeader`, `InvalidVarint`, `InvalidFieldValue`, or `Truncated`. A frame with the codec bit set (`X` = 1) carries a codec section; see [Game-data codecs](#game-data-codecs). |
 | An `enc` = json payload that is not one JSON value | `DecodeFailed` at the payload's offset. |
 | An unknown or retired sender index, an addressed frame, an encoding that is neither json nor the negotiated one, or a snapshot, join, or reconnect without a valid sender index | A `ProtocolViolation` under the violation policy. The payload never surfaces, even under `Observe`. |
 | An echo the client did not request, an echo below protocol v3, or a repeated `ProtocolInfo` that switches compact frames on or off | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
+
+## Game-data codecs
+
+A server with the `game_data_codecs` capability can carry compressed
+game data on compact frames:
+
+- `zstd` (id 0): each payload is compressed on its own.
+- `zstd_stream` (id 1): one compression stream per sending connection,
+  so a payload can reuse bytes from the sender's earlier payloads.
+  Only reliable broadcast frames use it.
+- A batch: several messages in one frame body, each surfacing as its
+  own event.
+
+Codecs ride on compact frames, so the client asks for them only when it
+asks for compact game data. A v3 `SendAuthenticate` (and every
+automatic reconnect handshake) that lists
+`SignalFishClientInfo.CompactGameDataCapability` also lists
+`SignalFishClientInfo.GameDataCodecsCapability` (`"game_data_codecs"`)
+and `"game_data_codecs": [0, 1]`. To turn codecs off, pass
+`new SignalFishClientOptions().WithGameDataCodecs(false)` (or the
+`PollingClientOptions` twin): the handshake then asks for neither the
+capability nor the list. `ClientSnapshot.GameDataCodecs` reports the
+codecs the server accepted (empty when none).
+
+Receiving:
+
+- A codec frame is decoded before it surfaces. A batch surfaces one
+  `GameData` event per message, in order, and every message carries the
+  frame's `Seq`.
+- A decoded frame body may not exceed the decode cap:
+  `ProtocolInfo.MaxOutboundMessageSize`, or 8 MiB when the server does
+  not send one. A batch holds at most 4,096 messages.
+- A body that fails to decode, or decodes past the cap, surfaces as
+  `DecodeFailed` with `DecodeError.CodecBody` at the body's offset in
+  the frame. Its `seq` still counts, so no gap is reported for it.
+- After a `zstd_stream` failure, the client sends
+  `GameDataCodecResync` for that sender, repeats it every second, and
+  drops the sender's stream frames until the sender starts a new
+  stream. A `DeliveryReport` gap with the reason `unsupported_format`
+  in a sender's stream does the same. No other gap does.
+
+Sending (`SendBinaryGameData`):
+
+- The client compresses only when every other player and every
+  spectator in the room lists the codec and this client's game-data
+  format. Otherwise the frame goes out plain.
+- A reliable payload of 16 bytes or more uses `zstd_stream`. Another
+  payload of 64 bytes or more uses `zstd`. A `zstd` body that does not
+  shrink the payload, and any payload above the decode cap, go out
+  plain.
+- The stream starts over (a reset) when the client joins a room, when
+  a new member joins, when the server relays another member's resync
+  request, and after a server `Error`.
+- The async client compresses a payload when the driver writes it,
+  not when you call `SendBinaryGameData`, so the stream always follows
+  the room as it is when the frame reaches the wire. The polling
+  client compresses on the call.
+
+The client refuses a broken codec stream:
+
+| What arrives | Result |
+|--------------|--------|
+| A codec section with reserved bits or a reserved codec id, a reset on `zstd`, a missing or malformed reset basis, or `zstd_stream` on a frame that is not a reliable broadcast | A `ProtocolViolation` under the violation policy. The payload never surfaces. |
+| A codec frame on a connection that did not negotiate codecs, or a codec id the server did not accept | A `ProtocolViolation`, as above. |
+| A `GameDataCodecResyncRequested` without negotiated codecs, outside a player membership, or without a valid `by` | A `ProtocolViolation`. |
+| A `ProtocolInfo` that lists codecs without echoing the capability, echoes it without `compact_game_data` or without a codec list, accepts none of the requested codecs, or changes the accepted codecs on a repeat | A `ProtocolViolation`; the `ProtocolInfo` does not apply. |
 
 ## Delivery reports
 

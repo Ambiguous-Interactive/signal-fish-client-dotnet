@@ -8,7 +8,7 @@
         <IsPackable>false</IsPackable>
         <!-- Fuzz targets are run explicitly by scripts/fuzz-codec.ps1 and the
              scheduled fuzz workflow; they are never part of `dotnet test`.
-             The library itself stays zero-dependency; SharpFuzz lives only
+             The library keeps its dependency allowlist; SharpFuzz lives only
              in this tooling project. CA1031: a fuzz harness must catch all
              exceptions - any escape is a crash finding to report/dump. -->
         <NoWarn>$(NoWarn);CA1515;CA1031</NoWarn>

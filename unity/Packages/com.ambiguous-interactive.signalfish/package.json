@@ -2,7 +2,7 @@
     "name": "com.ambiguous-interactive.signalfish",
     "version": "0.1.0",
     "displayName": "Signal Fish Client",
-    "description": "C# client SDK for the Signal Fish multiplayer signaling server: rooms, lobbies, readiness, relay, heartbeats, reconnection, spectators, authority, and v3 mesh signaling. Zero dependencies, Unity compatible (netstandard2.1).",
+    "description": "C# client SDK for the Signal Fish multiplayer signaling server: rooms, lobbies, readiness, relay, heartbeats, reconnection, spectators, authority, and v3 mesh signaling. No package dependencies (the zstd DLL behind game-data codecs is bundled), Unity compatible (netstandard2.1).",
     "unity": "2021.2",
     "license": "MIT",
     "documentationUrl": "https://ambiguous-interactive.github.io/signal-fish-client-dotnet/unity/",

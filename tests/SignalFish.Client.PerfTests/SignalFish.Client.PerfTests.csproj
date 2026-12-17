@@ -7,7 +7,7 @@
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <IsPackable>false</IsPackable>
         <!-- Benchmarks are run explicitly (dotnet run -c Release); they are
-             never part of `dotnet test`. The library itself stays zero-dependency;
+             never part of `dotnet test`. The library keeps its one-entry dependency allowlist;
              BenchmarkDotNet lives only in this tooling project. -->
         <NoWarn>$(NoWarn);CA1515</NoWarn>
     </PropertyGroup>

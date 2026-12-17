@@ -13,8 +13,9 @@ description: "C# client SDK for the Signal Fish multiplayer signaling service"
 A C# client SDK for the [Signal Fish](https://github.com/Ambiguous-Interactive/signal-fish-server)
 multiplayer signaling service — connect a game over WebSocket, place players
 in rooms, relay game data, and react to everything the server does as typed
-events. The library targets `netstandard2.1`, carries zero NuGet
-dependencies, and ships as a Unity package (see [Unity](unity.md)).
+events. The library targets `netstandard2.1`, carries one small NuGet
+dependency (the managed zstd port behind game-data codecs), and ships as a
+Unity package with that dependency bundled (see [Unity](unity.md)).
 
 [Get started](getting-started.md){ .md-button .md-button--primary .sf-home-action }
 [View on GitHub](https://github.com/Ambiguous-Interactive/signal-fish-client-dotnet){ .md-button .sf-home-action }

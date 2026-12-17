@@ -29,6 +29,9 @@ namespace SignalFish.Client.Protocol
                 "AuthorityRequest"
             );
             internal static readonly byte[] GameData = Encoding.ASCII.GetBytes("GameData");
+            internal static readonly byte[] GameDataCodecResync = Encoding.ASCII.GetBytes(
+                "GameDataCodecResync"
+            );
             internal static readonly byte[] JoinAsSpectator = Encoding.ASCII.GetBytes(
                 "JoinAsSpectator"
             );
@@ -67,6 +70,9 @@ namespace SignalFish.Client.Protocol
                 "connection_info"
             );
             internal static readonly byte[] Data = Encoding.ASCII.GetBytes("data");
+            internal static readonly byte[] GameDataCodecs = Encoding.ASCII.GetBytes(
+                "game_data_codecs"
+            );
             internal static readonly byte[] GameDataFormat = Encoding.ASCII.GetBytes(
                 "game_data_format"
             );
@@ -93,6 +99,7 @@ namespace SignalFish.Client.Protocol
                 "relay_transport"
             );
             internal static readonly byte[] SdkVersion = Encoding.ASCII.GetBytes("sdk_version");
+            internal static readonly byte[] SenderIndex = Encoding.ASCII.GetBytes("sender_index");
             internal static readonly byte[] SupportsAuthority = Encoding.ASCII.GetBytes(
                 "supports_authority"
             );
@@ -238,6 +245,16 @@ namespace SignalFish.Client.Protocol
                 writer.WriteMemberSeparator(ref first);
                 writer.WriteKey(FieldNames.RequestedCapabilities);
                 writer.WriteStringArray(message.RequestedCapabilities);
+                if (RequestsGameDataCodecs(message.RequestedCapabilities))
+                {
+                    /*
+                        The codec request is SDK-owned: the ids are every
+                        codec this SDK decodes, never caller input.
+                    */
+                    writer.WriteMemberSeparator(ref first);
+                    writer.WriteKey(FieldNames.GameDataCodecs);
+                    writer.WriteCodecIdArray(GameDataCodecSet.All);
+                }
             }
 
             if (message.ConnectToken is not null)
@@ -614,6 +631,47 @@ namespace SignalFish.Client.Protocol
             writer.WriteBoolean(message.Connected);
 
             CloseData(ref writer);
+        }
+
+        /// <summary>
+        /// Writes a <c>GameDataCodecResync</c> frame (<c>game_data_codecs</c>
+        /// connections): asks the sender with this room index for a new
+        /// <c>zstd_stream</c> reset.
+        /// </summary>
+        internal static void WriteGameDataCodecResync(
+            IBufferWriter<byte> destination,
+            uint senderIndex
+        )
+        {
+            JsonWriter writer = new JsonWriter(destination);
+            writer.WriteBytes(EnvelopeOpen);
+            writer.WriteBytes(TypeNames.GameDataCodecResync);
+            writer.WriteBytes(EnvelopeDataOpen);
+            writer.WriteKey(FieldNames.SenderIndex);
+            writer.WriteUInt32(senderIndex);
+            CloseData(ref writer);
+        }
+
+        /// <summary>Whether the handshake's capability tokens request <c>game_data_codecs</c>.</summary>
+        private static bool RequestsGameDataCodecs(
+            System.Collections.Generic.IReadOnlyList<string> tokens
+        )
+        {
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (
+                    string.Equals(
+                        tokens[i],
+                        SignalFishClientInfo.GameDataCodecsCapability,
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static void WritePayloadless(IBufferWriter<byte> destination, byte[] typeName)

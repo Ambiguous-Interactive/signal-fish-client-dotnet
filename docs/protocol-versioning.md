@@ -24,6 +24,13 @@ it (all names from `SignalFish.Client.Protocol.MessageKind`):
   with a one-byte header and varint fields, and binary sends gain the
   latest and volatile classes. See
   [Delivery](delivery.md#compact-game-data).
+- **Game-data codecs** — the optional `game_data_codecs` capability,
+  requested automatically with compact game data (applied when
+  `ProtocolInfo` echoes it and lists the accepted codec ids): compact
+  frames can carry zstd-compressed bodies, a per-connection zstd
+  stream, and batches of messages; `GameDataCodecResync` and
+  `GameDataCodecResyncRequested` recover a broken stream. See
+  [Delivery](delivery.md#game-data-codecs).
 - **Classified delivery** — the `class`/`key` metadata on JSON
   `GameData` (`reliable`/`latest`/`volatile`) with per-class delivery
   accounting: `DeliveryReport`, `RelayStats`, and the `GoingAway` drain
@@ -120,7 +127,8 @@ uint? version = client.Snapshot.NegotiatedProtocolVersion;
 | `ProtocolInfoMessage.ProtocolVersion` | The negotiated version as the wire carried it. |
 | `ProtocolInfoMessage.MinProtocolVersion` / `MaxProtocolVersion` | The deployment's supported range. |
 | `ProtocolInfoMessage.Transports` | The server-side data-path transport tokens. |
-| `ProtocolInfoMessage.MaxOutboundMessageSize` | The server's outbound per-message byte bound (the client's receive bound; probe fallback default 8 MiB). |
+| `ProtocolInfoMessage.MaxOutboundMessageSize` | The server's outbound per-message byte bound (the client's receive bound; probe fallback default 8 MiB). It is also the game-data codec decode cap (8 MiB when absent). |
+| `ProtocolInfoMessage.GameDataCodecs` | The game-data codecs the server accepted; `null` when it lists none. |
 | `PollEventKind.ProtocolInfo` | The event that carries the payload on both clients. |
 
 Write feature detection against the send verdicts, not against a cached

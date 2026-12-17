@@ -25,27 +25,32 @@ namespace SignalFish.Client.Protocol
         /// <summary>An addressed frame names a class other than reliable.</summary>
         AddressedNotReliable = 4,
 
-        /// <summary>
-        /// The header's X bit is set. A codec section needs the
-        /// <c>game_data_codecs</c> capability, which this client never
-        /// requests, so X is a reserved bit here.
-        /// </summary>
-        ReservedBit = 5,
-
         /// <summary>The frame ends before a required field.</summary>
-        Missing = 6,
+        Missing = 5,
 
         /// <summary>The frame ends inside a field's varint.</summary>
-        Truncated = 7,
+        Truncated = 6,
 
         /// <summary>A field's varint is not in its shortest form.</summary>
-        NonMinimal = 8,
+        NonMinimal = 7,
 
         /// <summary>A field's varint is out of the field's range.</summary>
-        Overflow = 9,
+        Overflow = 8,
 
         /// <summary>A <c>seq</c> or <c>receipt</c> is 0.</summary>
-        Zero = 10,
+        Zero = 9,
+
+        /// <summary>The codec byte sets one of its three reserved low bits.</summary>
+        CodecReservedBits = 10,
+
+        /// <summary>The codec byte names a reserved codec id (2-7).</summary>
+        ReservedCodec = 11,
+
+        /// <summary>The codec section resets the stateless <c>zstd</c> codec.</summary>
+        ResetOnStatelessCodec = 12,
+
+        /// <summary>A <c>zstd_stream</c> section rides a frame that is not a reliable broadcast.</summary>
+        StatefulCodecNotReliableBroadcast = 13,
     }
 
     /// <summary>A varint field of a compact frame, named in a refusal.</summary>
@@ -71,6 +76,12 @@ namespace SignalFish.Client.Protocol
 
         /// <summary>The target's room index (client addressed).</summary>
         TargetIndex = 5,
+
+        /// <summary>The codec byte of the codec section.</summary>
+        Codec = 6,
+
+        /// <summary>The reset <c>basis</c> of the codec section.</summary>
+        Basis = 7,
     }
 
     /// <summary>The <c>kind</c> bits of a compact frame header.</summary>
@@ -91,8 +102,10 @@ namespace SignalFish.Client.Protocol
 
     /// <summary>
     /// One refused compact frame: the rule, the field it names, the
-    /// reserved kind (for <see cref="CompactFrameError.ReservedKind"/>),
-    /// and the byte offset where the refusal was detected.
+    /// reserved value (the kind for
+    /// <see cref="CompactFrameError.ReservedKind"/>, the codec id for
+    /// <see cref="CompactFrameError.ReservedCodec"/>), and the byte offset
+    /// where the refusal was detected.
     /// </summary>
     internal readonly struct CompactFrameRefusal
     {
@@ -103,6 +116,21 @@ namespace SignalFish.Client.Protocol
         internal byte Kind { get; }
 
         internal int Offset { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the refusal comes from the
+        /// codec section (its byte, its rules, or its <c>basis</c>). The
+        /// server checks every codec section it relays, so a well-formed
+        /// envelope with a bad codec section is a server violation, not
+        /// an undecodable frame.
+        /// </summary>
+        internal bool IsCodecSection =>
+            Error == CompactFrameError.CodecReservedBits
+            || Error == CompactFrameError.ReservedCodec
+            || Error == CompactFrameError.ResetOnStatelessCodec
+            || Error == CompactFrameError.StatefulCodecNotReliableBroadcast
+            || Field == CompactField.Codec
+            || Field == CompactField.Basis;
 
         internal CompactFrameRefusal(
             CompactFrameError error,
@@ -132,8 +160,16 @@ namespace SignalFish.Client.Protocol
                     return "compact frame class 11 is refused";
                 case CompactFrameError.AddressedNotReliable:
                     return "addressed compact frame must use the reliable class";
-                case CompactFrameError.ReservedBit:
-                    return "compact frame header has the reserved bit set";
+                case CompactFrameError.CodecReservedBits:
+                    return "compact frame codec byte has a reserved bit set";
+                case CompactFrameError.ReservedCodec:
+                    return "compact frame codec id "
+                        + Kind.ToString(CultureInfo.InvariantCulture)
+                        + " is reserved";
+                case CompactFrameError.ResetOnStatelessCodec:
+                    return "compact frame resets a stateless codec";
+                case CompactFrameError.StatefulCodecNotReliableBroadcast:
+                    return "a stateful codec needs a reliable broadcast frame";
                 case CompactFrameError.Missing:
                     return "compact frame has no " + FieldName(Field);
                 case CompactFrameError.Truncated:
@@ -154,9 +190,9 @@ namespace SignalFish.Client.Protocol
         /// <summary>
         /// The bounded public reason for a <c>DecodeFailed</c> event: a
         /// short frame is <see cref="DecodeError.Truncated"/>, a header
-        /// rule is <see cref="DecodeError.RefusedHeader"/>, a bad varint
-        /// is <see cref="DecodeError.InvalidVarint"/>, and a zero stamp is
-        /// <see cref="DecodeError.InvalidFieldValue"/>.
+        /// or codec-section rule is <see cref="DecodeError.RefusedHeader"/>,
+        /// a bad varint is <see cref="DecodeError.InvalidVarint"/>, and a
+        /// zero stamp is <see cref="DecodeError.InvalidFieldValue"/>.
         /// </summary>
         internal DecodeError ToDecodeError()
         {
@@ -165,7 +201,10 @@ namespace SignalFish.Client.Protocol
                 case CompactFrameError.ReservedKind:
                 case CompactFrameError.ReservedClass:
                 case CompactFrameError.AddressedNotReliable:
-                case CompactFrameError.ReservedBit:
+                case CompactFrameError.CodecReservedBits:
+                case CompactFrameError.ReservedCodec:
+                case CompactFrameError.ResetOnStatelessCodec:
+                case CompactFrameError.StatefulCodecNotReliableBroadcast:
                     return DecodeError.RefusedHeader;
                 case CompactFrameError.NonMinimal:
                 case CompactFrameError.Overflow:
@@ -191,9 +230,237 @@ namespace SignalFish.Client.Protocol
                     return "receipt";
                 case CompactField.TargetIndex:
                     return "target_index";
+                case CompactField.Codec:
+                    return "codec";
+                case CompactField.Basis:
+                    return "basis";
                 default:
                     return "field";
             }
+        }
+    }
+
+    /// <summary>
+    /// The codec section of a compact frame (signal-fish-server #2057):
+    /// one byte <c>codec(3) reset(1) batch(1) reserved(3)</c>, then a
+    /// <c>basis</c> varint (u32) when <c>reset</c> is 1. The codec body
+    /// fills the rest of the frame. <c>default</c> means the frame has no
+    /// codec section.
+    /// </summary>
+    internal readonly struct CompactCodecSection : IEquatable<CompactCodecSection>
+    {
+        /// <summary>Largest section: the codec byte and a five-byte <c>basis</c>.</summary>
+        internal const int MaxLength = 6;
+
+        private const int IdShift = 5;
+        private const byte ResetBit = 0x10;
+        private const byte BatchBit = 0x08;
+        private const byte ReservedBits = 0x07;
+
+        /// <summary>Gets the codec; <c>default</c> when the frame has no section.</summary>
+        internal GameDataCodec Codec { get; }
+
+        /// <summary>Gets a value indicating whether the section starts a new stream (stateful codecs only).</summary>
+        internal bool IsReset { get; }
+
+        /// <summary>Gets the reset <c>basis</c>: the highest room index the sender knew (0 unless a reset).</summary>
+        internal uint Basis { get; }
+
+        /// <summary>Gets a value indicating whether the decoded body is a batch of messages.</summary>
+        internal bool IsBatch { get; }
+
+        /// <summary>Gets a value indicating whether a codec section is present.</summary>
+        internal bool IsPresent => Codec != default(GameDataCodec);
+
+        /// <summary>Gets a value indicating whether the codec keeps state from frame to frame.</summary>
+        internal bool IsStateful => Codec == GameDataCodec.ZstdStream;
+
+        /// <summary>Gets the byte count of the section on the wire (0 when absent).</summary>
+        internal int Length =>
+            !IsPresent ? 0
+            : IsReset ? 1 + CompactGameDataFrame.VarintLength(Basis)
+            : 1;
+
+        private CompactCodecSection(GameDataCodec codec, bool reset, uint basis, bool batch)
+        {
+            Codec = codec;
+            IsReset = reset;
+            Basis = reset ? basis : 0;
+            IsBatch = batch;
+        }
+
+        public static bool operator ==(CompactCodecSection left, CompactCodecSection right) =>
+            left.Equals(right);
+
+        public static bool operator !=(CompactCodecSection left, CompactCodecSection right) =>
+            !left.Equals(right);
+
+        /// <inheritdoc />
+        public bool Equals(CompactCodecSection other) =>
+            Codec == other.Codec
+            && IsReset == other.IsReset
+            && Basis == other.Basis
+            && IsBatch == other.IsBatch;
+
+        /// <inheritdoc />
+        public override bool Equals(object? obj) =>
+            obj is CompactCodecSection other && Equals(other);
+
+        /// <inheritdoc />
+        public override int GetHashCode() => HashCode.Combine(Codec, IsReset, Basis, IsBatch);
+
+        /// <summary>Formats the section for diagnostics.</summary>
+        public override string ToString()
+        {
+            if (!IsPresent)
+            {
+                return "no codec";
+            }
+
+            return GameDataCodecSet.NameOf(Codec)
+                + (IsReset ? " reset basis " + Basis.ToString(CultureInfo.InvariantCulture) : "")
+                + (IsBatch ? " batch" : "");
+        }
+
+        /// <summary>A frame of a stateless codec, or a follow-on frame of a stream.</summary>
+        internal static CompactCodecSection Plain(GameDataCodec codec, bool batch = false)
+        {
+            GameDataCodecSet.IdOf(codec);
+            return new CompactCodecSection(codec, false, 0, batch);
+        }
+
+        /// <summary>The reset frame that starts a new stream of a stateful codec.</summary>
+        /// <exception cref="ArgumentException"><paramref name="codec"/> is stateless.</exception>
+        internal static CompactCodecSection Reset(
+            GameDataCodec codec,
+            uint basis,
+            bool batch = false
+        )
+        {
+            if (codec != GameDataCodec.ZstdStream)
+            {
+                throw new ArgumentException("Only a stateful codec can reset.", nameof(codec));
+            }
+
+            return new CompactCodecSection(codec, true, basis, batch);
+        }
+
+        /// <summary>The codec byte.</summary>
+        internal byte CodecByte()
+        {
+            return (byte)(
+                (GameDataCodecSet.IdOf(Codec) << IdShift)
+                | (IsReset ? ResetBit : 0)
+                | (IsBatch ? BatchBit : 0)
+            );
+        }
+
+        /// <summary>
+        /// Reads the section at <paramref name="position"/> in the
+        /// reference rule order: the codec byte, its reserved bits, a
+        /// reserved id, a reset of a stateless codec, the <c>basis</c>,
+        /// then a stateful codec outside a reliable broadcast.
+        /// </summary>
+        internal static bool TryRead(
+            ReadOnlySpan<byte> wire,
+            ref int position,
+            bool reliableBroadcast,
+            out CompactCodecSection section,
+            out CompactFrameRefusal refusal
+        )
+        {
+            section = default;
+            int start = position;
+            if (start >= wire.Length)
+            {
+                refusal = new CompactFrameRefusal(
+                    CompactFrameError.Missing,
+                    CompactField.Codec,
+                    0,
+                    start
+                );
+                return false;
+            }
+
+            byte codecByte = wire[start];
+            if ((codecByte & ReservedBits) != 0)
+            {
+                refusal = new CompactFrameRefusal(
+                    CompactFrameError.CodecReservedBits,
+                    CompactField.Codec,
+                    0,
+                    start
+                );
+                return false;
+            }
+
+            int id = codecByte >> IdShift;
+            if (!GameDataCodecSet.TryFromId(id, out GameDataCodec codec))
+            {
+                refusal = new CompactFrameRefusal(
+                    CompactFrameError.ReservedCodec,
+                    CompactField.Codec,
+                    (byte)id,
+                    start
+                );
+                return false;
+            }
+
+            bool reset = (codecByte & ResetBit) != 0;
+            if (reset && codec != GameDataCodec.ZstdStream)
+            {
+                refusal = new CompactFrameRefusal(
+                    CompactFrameError.ResetOnStatelessCodec,
+                    CompactField.Codec,
+                    0,
+                    start
+                );
+                return false;
+            }
+
+            int next = start + 1;
+            uint basis = 0;
+            if (
+                reset
+                && !CompactGameDataFrame.TryReadSectionU32(
+                    wire,
+                    ref next,
+                    CompactField.Basis,
+                    out basis,
+                    out refusal
+                )
+            )
+            {
+                return false;
+            }
+
+            if (codec == GameDataCodec.ZstdStream && !reliableBroadcast)
+            {
+                refusal = new CompactFrameRefusal(
+                    CompactFrameError.StatefulCodecNotReliableBroadcast,
+                    CompactField.Codec,
+                    0,
+                    start
+                );
+                return false;
+            }
+
+            section = new CompactCodecSection(codec, reset, basis, (codecByte & BatchBit) != 0);
+            position = next;
+            refusal = default;
+            return true;
+        }
+
+        /// <summary>Writes the section at the start of <paramref name="destination"/>; returns the byte count.</summary>
+        internal int Write(Span<byte> destination)
+        {
+            if (!IsPresent)
+            {
+                return 0;
+            }
+
+            destination[0] = CodecByte();
+            return IsReset ? 1 + CompactGameDataFrame.WriteVarint(destination.Slice(1), Basis) : 1;
         }
     }
 
@@ -204,9 +471,11 @@ namespace SignalFish.Client.Protocol
     /// the payload (the rest of the message, possibly empty, never read).
     /// A server frame carries <c>sender_index</c> and <c>seq</c> (broadcast)
     /// or <c>receipt</c> (addressed); a client frame carries only the
-    /// <c>key</c> (latest) or the <c>target_index</c> (addressed). The
-    /// codec section (X = 1, issue #174) is not supported yet: X = 1 is
-    /// refused as a reserved bit, after the kind and class rules.
+    /// <c>key</c> (latest) or the <c>target_index</c> (addressed). With
+    /// the header's X bit set (issue #174), a codec section
+    /// (<see cref="CompactCodecSection"/>) follows the envelope varints,
+    /// and the rest of the message is the codec body instead of the
+    /// payload. The framing never decodes the body.
     /// </summary>
     internal readonly struct CompactGameDataFrame
     {
@@ -216,7 +485,7 @@ namespace SignalFish.Client.Protocol
         /// <summary>Largest client envelope: header and one u32 varint.</summary>
         internal const int ClientEnvelopeMaxLength = 6;
 
-        private const byte ReservedBitMask = 0x80;
+        private const byte CodecBitMask = 0x80;
         private const int KindBroadcast = 0;
         private const int KindAddressed = 1;
         private const int ClassReliable = 0;
@@ -253,22 +522,37 @@ namespace SignalFish.Client.Protocol
         /// </summary>
         internal ulong Sequence { get; }
 
-        /// <summary>Gets the payload, a slice of the decoded frame.</summary>
+        /// <summary>
+        /// Gets the payload, or the codec body when the frame has a codec
+        /// section: a slice of the decoded frame.
+        /// </summary>
         internal ReadOnlyMemory<byte> Payload => _payload;
+
+        /// <summary>Gets the codec section; <c>default</c> (absent) unless the header's X bit is set.</summary>
+        internal CompactCodecSection Codec => _codec;
+
+        /// <summary>Gets a value indicating whether the frame has a codec section.</summary>
+        internal bool HasCodec => _codec.IsPresent;
 
         /// <summary>Gets the byte count of the server form of this frame.</summary>
         internal int ServerLength =>
-            1 + VarintLength(Index) + VarintLength(Sequence) + KeyLength + _payload.Length;
+            1
+            + VarintLength(Index)
+            + VarintLength(Sequence)
+            + KeyLength
+            + _codec.Length
+            + _payload.Length;
 
         /// <summary>Gets the byte count of the client form of this frame.</summary>
         internal int ClientLength =>
             Kind == CompactFrameKind.Addressed
-                ? 1 + VarintLength(Index) + _payload.Length
-                : 1 + KeyLength + _payload.Length;
+                ? 1 + VarintLength(Index) + _codec.Length + _payload.Length
+                : 1 + KeyLength + _codec.Length + _payload.Length;
 
         private int KeyLength => Class == GameDataClass.Latest ? VarintLength(Key) : 0;
 
         private readonly ReadOnlyMemory<byte> _payload;
+        private readonly CompactCodecSection _codec;
 
         private CompactGameDataFrame(
             CompactFrameKind kind,
@@ -277,7 +561,8 @@ namespace SignalFish.Client.Protocol
             uint key,
             uint index,
             ulong sequence,
-            ReadOnlyMemory<byte> payload
+            ReadOnlyMemory<byte> payload,
+            CompactCodecSection codec = default
         )
         {
             Kind = kind;
@@ -287,6 +572,7 @@ namespace SignalFish.Client.Protocol
             Index = index;
             Sequence = sequence;
             _payload = payload;
+            _codec = codec;
         }
 
         /// <summary>Formats the frame shape for diagnostics; never the payload bytes.</summary>
@@ -303,9 +589,10 @@ namespace SignalFish.Client.Protocol
                 + Sequence.ToString(CultureInfo.InvariantCulture)
                 + " key "
                 + Key.ToString(CultureInfo.InvariantCulture)
+                + (HasCodec ? " " + _codec : "")
                 + " ("
                 + _payload.Length.ToString(CultureInfo.InvariantCulture)
-                + " payload bytes)";
+                + (HasCodec ? " body bytes)" : " payload bytes)");
         }
 
         /// <summary>A server → client room broadcast.</summary>
@@ -392,6 +679,45 @@ namespace SignalFish.Client.Protocol
         }
 
         /// <summary>
+        /// This frame with a codec section: <paramref name="body"/>
+        /// replaces the payload. A <c>zstd_stream</c> section needs a
+        /// reliable broadcast.
+        /// </summary>
+        /// <exception cref="ArgumentException">The section does not fit the frame shape.</exception>
+        internal CompactGameDataFrame WithCodec(
+            CompactCodecSection codec,
+            ReadOnlyMemory<byte> body
+        )
+        {
+            if (!codec.IsPresent)
+            {
+                throw new ArgumentException("A codec section names a codec.", nameof(codec));
+            }
+
+            if (
+                codec.IsStateful
+                && (Kind != CompactFrameKind.Broadcast || Class != GameDataClass.Reliable)
+            )
+            {
+                throw new ArgumentException(
+                    "A stateful codec needs a reliable broadcast frame.",
+                    nameof(codec)
+                );
+            }
+
+            return new CompactGameDataFrame(
+                Kind,
+                Encoding,
+                Class,
+                Key,
+                Index,
+                Sequence,
+                body,
+                codec
+            );
+        }
+
+        /// <summary>
         /// Decodes one server → client frame. The payload is a slice of
         /// <paramref name="wire"/>. Checks the framing only: the caller
         /// refuses an addressed frame it did not negotiate and an unknown
@@ -411,6 +737,7 @@ namespace SignalFish.Client.Protocol
                     out CompactFrameKind kind,
                     out GameDataFormatToken encoding,
                     out GameDataClass classification,
+                    out bool hasCodec,
                     out refusal
                 )
             )
@@ -470,6 +797,21 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
+            CompactCodecSection codec = default;
+            if (
+                hasCodec
+                && !CompactCodecSection.TryRead(
+                    span,
+                    ref position,
+                    IsReliableBroadcast(kind, classification),
+                    out codec,
+                    out refusal
+                )
+            )
+            {
+                return false;
+            }
+
             frame = new CompactGameDataFrame(
                 kind,
                 encoding,
@@ -477,7 +819,8 @@ namespace SignalFish.Client.Protocol
                 key,
                 index,
                 sequence,
-                wire.Slice(position)
+                wire.Slice(position),
+                codec
             );
             return true;
         }
@@ -501,6 +844,7 @@ namespace SignalFish.Client.Protocol
                     out CompactFrameKind kind,
                     out GameDataFormatToken encoding,
                     out GameDataClass classification,
+                    out bool hasCodec,
                     out refusal
                 )
             )
@@ -534,6 +878,21 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
+            CompactCodecSection codec = default;
+            if (
+                hasCodec
+                && !CompactCodecSection.TryRead(
+                    span,
+                    ref position,
+                    IsReliableBroadcast(kind, classification),
+                    out codec,
+                    out refusal
+                )
+            )
+            {
+                return false;
+            }
+
             frame = new CompactGameDataFrame(
                 kind,
                 encoding,
@@ -541,7 +900,8 @@ namespace SignalFish.Client.Protocol
                 key,
                 index,
                 0,
-                wire.Slice(position)
+                wire.Slice(position),
+                codec
             );
             return true;
         }
@@ -591,6 +951,7 @@ namespace SignalFish.Client.Protocol
                 position += WriteVarint(span.Slice(position), Key);
             }
 
+            position += _codec.Write(span.Slice(position));
             _payload.Span.CopyTo(span.Slice(position));
             destination.Advance(length);
             refusal = default;
@@ -623,8 +984,38 @@ namespace SignalFish.Client.Protocol
                 position += WriteVarint(destination.Slice(position), Key);
             }
 
+            position += _codec.Write(destination.Slice(position));
             _payload.Span.CopyTo(destination.Slice(position));
             return position + _payload.Length;
+        }
+
+        /// <summary>
+        /// Reads a u32 varint of the codec section (the <c>basis</c>).
+        /// </summary>
+        internal static bool TryReadSectionU32(
+            ReadOnlySpan<byte> wire,
+            ref int position,
+            CompactField field,
+            out uint value,
+            out CompactFrameRefusal refusal
+        )
+        {
+            return TryReadU32(wire, ref position, field, out value, out refusal);
+        }
+
+        /// <summary>Writes the shortest unsigned LEB128 form; returns the byte count.</summary>
+        internal static int WriteVarint(Span<byte> destination, ulong value)
+        {
+            int position = 0;
+            ulong rest = value;
+            while (rest >= 0x80)
+            {
+                destination[position++] = (byte)((rest & 0x7f) | 0x80);
+                rest >>= 7;
+            }
+
+            destination[position++] = (byte)rest;
+            return position;
         }
 
         private static void RequireEncoding(GameDataFormatToken encoding)
@@ -653,22 +1044,31 @@ namespace SignalFish.Client.Protocol
             }
         }
 
+        private static bool IsReliableBroadcast(CompactFrameKind kind, GameDataClass classification)
+        {
+            return kind == CompactFrameKind.Broadcast && classification == GameDataClass.Reliable;
+        }
+
         /// <summary>
         /// Splits off the header byte and checks every header rule in the
-        /// reference order: a reserved kind wins over class 11, class 11
-        /// over the addressed rule, and every header rule over the X bit.
+        /// reference order: a reserved kind wins over class 11, and class
+        /// 11 over the addressed rule. The X bit (a codec section follows
+        /// the envelope) is reported, not refused: the caller refuses a
+        /// codec frame its connection did not negotiate.
         /// </summary>
         private static bool TryReadHeader(
             ReadOnlySpan<byte> wire,
             out CompactFrameKind kind,
             out GameDataFormatToken encoding,
             out GameDataClass classification,
+            out bool hasCodec,
             out CompactFrameRefusal refusal
         )
         {
             kind = default;
             encoding = default;
             classification = default;
+            hasCodec = false;
             if (wire.IsEmpty)
             {
                 refusal = new CompactFrameRefusal(CompactFrameError.Empty, default, 0, 0);
@@ -706,12 +1106,7 @@ namespace SignalFish.Client.Protocol
                 return false;
             }
 
-            if ((header & ReservedBitMask) != 0)
-            {
-                refusal = new CompactFrameRefusal(CompactFrameError.ReservedBit, default, 0, 0);
-                return false;
-            }
-
+            hasCodec = (header & CodecBitMask) != 0;
             kind =
                 kindBits == KindAddressed ? CompactFrameKind.Addressed : CompactFrameKind.Broadcast;
             encoding = (GameDataFormatToken)(((header >> 2) & 0b11) + 1);
@@ -815,20 +1210,6 @@ namespace SignalFish.Client.Protocol
             return false;
         }
 
-        private static int WriteVarint(Span<byte> destination, ulong value)
-        {
-            int position = 0;
-            ulong rest = value;
-            while (rest >= 0x80)
-            {
-                destination[position++] = (byte)((rest & 0x7f) | 0x80);
-                rest >>= 7;
-            }
-
-            destination[position++] = (byte)rest;
-            return position;
-        }
-
         private byte HeaderByte()
         {
             int kindBits = Kind == CompactFrameKind.Addressed ? KindAddressed : KindBroadcast;
@@ -837,7 +1218,8 @@ namespace SignalFish.Client.Protocol
                 Class == GameDataClass.Latest ? ClassLatest
                 : Class == GameDataClass.Volatile ? ClassVolatile
                 : ClassReliable;
-            return (byte)((kindBits << 4) | (encodingBits << 2) | classBits);
+            int codecBit = HasCodec ? CodecBitMask : 0;
+            return (byte)(codecBit | (kindBits << 4) | (encodingBits << 2) | classBits);
         }
     }
 }
