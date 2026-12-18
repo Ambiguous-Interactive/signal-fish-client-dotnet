@@ -1432,7 +1432,7 @@ namespace SignalFish.Client.Tests.V3
                 + (DeliveryAccountability.MaxTotalPendingGaps + 1).ToString(
                     CultureInfo.InvariantCulture
                 )
-                + " left after retirement)";
+                + " would remain)";
             AssertRefused(
                 state.RecordReport(
                     new[]

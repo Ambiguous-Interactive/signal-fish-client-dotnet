@@ -1125,7 +1125,7 @@ namespace SignalFish.Client.V3
                         + reportGaps.Count.ToString(CultureInfo.InvariantCulture)
                         + " new; "
                         + left.ToString(CultureInfo.InvariantCulture)
-                        + " left after retirement)";
+                        + " would remain)";
                     return false;
                 }
             }
