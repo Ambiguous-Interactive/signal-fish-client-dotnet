@@ -1428,7 +1428,11 @@ namespace SignalFish.Client.Tests.V3
             string saturated =
                 "exact-gap retention bound ("
                 + DeliveryAccountability.MaxTotalPendingGaps.ToString(CultureInfo.InvariantCulture)
-                + " outstanding plus 1 new)";
+                + " outstanding plus 1 new; "
+                + (DeliveryAccountability.MaxTotalPendingGaps + 1).ToString(
+                    CultureInfo.InvariantCulture
+                )
+                + " would remain)";
             AssertRefused(
                 state.RecordReport(
                     new[]
@@ -1458,6 +1462,92 @@ namespace SignalFish.Client.Tests.V3
                 "the refused report must not have committed its range"
             );
             Assert.That(retry, Does.Contain(saturated));
+        }
+
+        [Test]
+        public void AReportAtTheRetentionBoundPassesWhenItRetiresADepartedTail()
+        {
+            Guid departed = Id(30);
+            Guid live = Id(31);
+            DeliveryAccountability state = NewV3();
+            Assert.That(
+                state.RebaselineSnapshot(
+                    new[] { PlayerAt(departed, 1U, 0UL), PlayerAt(live, 1U, 0UL) },
+                    out _
+                ),
+                Is.True
+            );
+            Assert.That(state.NotePlayerLeft(departed, 1U, 512UL, out _), Is.True);
+
+            // The departed tail waits for its even sequences: 256 pending ranges.
+            ulong units = 0;
+            List<DeliveryGap> odd = new List<DeliveryGap>();
+            for (ulong index = 0; index < 256UL; index++)
+            {
+                odd.Add(Gap(departed, (2UL * index) + 1UL, (2UL * index) + 1UL));
+            }
+
+            units += 256UL;
+            Assert.That(Report(state, CountersWithSuperseded(units), odd.ToArray()), Is.True);
+
+            // A live sender fills the rest of the bound.
+            for (ulong batch = 0; batch < 3UL; batch++)
+            {
+                List<DeliveryGap> gaps = new List<DeliveryGap>();
+                for (ulong index = 0; index < 256UL; index++)
+                {
+                    ulong seq = (batch * 256UL) + index + 1UL;
+                    gaps.Add(Gap(live, seq, seq));
+                }
+
+                units += 256UL;
+                Assert.That(
+                    Report(state, CountersWithSuperseded(units), gaps.ToArray()),
+                    Is.True,
+                    "batch " + batch.ToString(CultureInfo.InvariantCulture)
+                );
+            }
+
+            Assert.That(
+                state.OutstandingGaps,
+                Is.EqualTo(DeliveryAccountability.MaxTotalPendingGaps)
+            );
+
+            /*
+                The even sequences complete the departed tail. The report adds
+                256 ranges, but the retirement then drops all 512 of that
+                sender, so 768 ranges are left: the report is within the bound.
+            */
+            List<DeliveryGap> even = new List<DeliveryGap>();
+            for (ulong index = 1; index <= 256UL; index++)
+            {
+                even.Add(Gap(departed, 2UL * index, 2UL * index));
+            }
+
+            // PlayerLeft fenced the departed seat against a delayed reconnect.
+            Assert.That(state.RetiredReconnectCount, Is.EqualTo(1));
+            units += 256UL;
+            Assert.That(
+                state.RecordReport(
+                    even.ToArray(),
+                    CountersWithSuperseded(units),
+                    out string? diagnostic
+                ),
+                Is.True,
+                diagnostic
+            );
+            Assert.That(state.OutstandingGaps, Is.EqualTo(768));
+
+            // A report's retirement leaves the reconnect fence alone.
+            Assert.That(state.RetiredReconnectCount, Is.EqualTo(1));
+            Assert.That(state.RetiredReconnectOrderCount, Is.EqualTo(1));
+
+            // The departed sender is fully retired: a later frame from it has no baseline.
+            AssertRefused(
+                state.RecordGameData(departed, 513UL, 1U, null, null, out _, out string? retired),
+                retired,
+                "full retirement removes the departed sender's baseline"
+            );
         }
 
         [Test]

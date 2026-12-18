@@ -59,6 +59,46 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
+        /// The state that one report can change, saved so that a report
+        /// refused at the retention bound leaves no trace.
+        /// </summary>
+        private sealed class ReportState
+        {
+            public Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> PendingGaps { get; }
+
+            public Dictionary<(Guid PlayerId, uint Epoch), ulong> DepartedSenders { get; }
+
+            public Dictionary<Guid, List<uint>> AnnouncedEpochs { get; }
+
+            public Dictionary<Guid, SenderProgress> Senders { get; }
+
+            public HashSet<Guid> StaleSenders { get; }
+
+            public DeliveryGap? UnadvisedUnsupportedGap { get; }
+
+            public DeliveryCountersByClass? Counters { get; }
+
+            public ReportState(
+                Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> pendingGaps,
+                Dictionary<(Guid PlayerId, uint Epoch), ulong> departedSenders,
+                Dictionary<Guid, List<uint>> announcedEpochs,
+                Dictionary<Guid, SenderProgress> senders,
+                HashSet<Guid> staleSenders,
+                DeliveryGap? unadvisedUnsupportedGap,
+                DeliveryCountersByClass? counters
+            )
+            {
+                PendingGaps = pendingGaps;
+                DepartedSenders = departedSenders;
+                AnnouncedEpochs = announcedEpochs;
+                Senders = senders;
+                StaleSenders = staleSenders;
+                UnadvisedUnsupportedGap = unadvisedUnsupportedGap;
+                Counters = counters;
+            }
+        }
+
+        /// <summary>
         /// Maximum gap ranges one delivery report may carry, mirroring the
         /// server's <c>DELIVERY_REPORT_MAX_GAPS</c> wire bound.
         /// </summary>
@@ -115,6 +155,21 @@ namespace SignalFish.Client.V3
         internal int RetiredReconnectOrderCount => _retiredReconnectOrder.Count;
 
         internal bool RetiredReconnectOverflowed => _retiredReconnectOverflow;
+
+        /// <summary>The exact gap ranges retained across all senders.</summary>
+        internal int OutstandingGaps
+        {
+            get
+            {
+                int total = 0;
+                foreach (List<DeliveryGap> pending in _pendingGaps.Values)
+                {
+                    total += pending.Count;
+                }
+
+                return total;
+            }
+        }
 
         private readonly bool _protocolV3;
 
@@ -742,24 +797,16 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
-            ulong outstandingGaps = 0;
-            foreach (List<DeliveryGap> pending in _pendingGaps.Values)
-            {
-                outstandingGaps += (ulong)pending.Count;
-            }
-
-            if (outstandingGaps + (ulong)reportGaps.Count > (ulong)MaxTotalPendingGaps)
-            {
-                diagnostic =
-                    "delivery accountability violation: DeliveryReport would exceed the "
-                    + MaxTotalPendingGaps.ToString(CultureInfo.InvariantCulture)
-                    + " exact-gap retention bound ("
-                    + FormatNum(outstandingGaps)
-                    + " outstanding plus "
-                    + reportGaps.Count.ToString(CultureInfo.InvariantCulture)
-                    + " new)";
-                return false;
-            }
+            /*
+                Near the bound, a report can still fit: when it covers the
+                tail of a departed sender, the retirement drops that sender's
+                ranges. So save the state that the report can change, apply
+                the report, and restore the state when the ranges left do not
+                fit. A refused report leaves the state unchanged.
+            */
+            int outstandingGaps = OutstandingGaps;
+            ReportState? saved =
+                outstandingGaps + reportGaps.Count > MaxTotalPendingGaps ? SaveReportState() : null;
 
             DeliveryCountersByClass previous = _counters.GetValueOrDefault();
             string? monotonicError = ValidateMonotonicCounters(previous, counters);
@@ -1053,6 +1100,31 @@ namespace SignalFish.Client.V3
                 ReportRetirePasses++;
                 if (!TryRetireDeparted(gap.FromPlayer, gap.Epoch, out diagnostic))
                 {
+                    if (saved != null)
+                    {
+                        RestoreReportState(saved);
+                    }
+
+                    return false;
+                }
+            }
+
+            if (saved != null)
+            {
+                int left = OutstandingGaps;
+                if (left > MaxTotalPendingGaps)
+                {
+                    RestoreReportState(saved);
+                    diagnostic =
+                        "delivery accountability violation: DeliveryReport would exceed the "
+                        + MaxTotalPendingGaps.ToString(CultureInfo.InvariantCulture)
+                        + " exact-gap retention bound ("
+                        + outstandingGaps.ToString(CultureInfo.InvariantCulture)
+                        + " outstanding plus "
+                        + reportGaps.Count.ToString(CultureInfo.InvariantCulture)
+                        + " new; "
+                        + left.ToString(CultureInfo.InvariantCulture)
+                        + " would remain)";
                     return false;
                 }
             }
@@ -1762,6 +1834,72 @@ namespace SignalFish.Client.V3
                 _retiredReconnectOrder.Remove(node);
                 _retiredReconnectNodes.Remove(playerId);
             }
+        }
+
+        private ReportState SaveReportState()
+        {
+            Dictionary<(Guid PlayerId, uint Epoch), List<DeliveryGap>> pendingGaps = new Dictionary<
+                (Guid PlayerId, uint Epoch),
+                List<DeliveryGap>
+            >(_pendingGaps.Count);
+            foreach (
+                KeyValuePair<(Guid PlayerId, uint Epoch), List<DeliveryGap>> entry in _pendingGaps
+            )
+            {
+                pendingGaps[entry.Key] = new List<DeliveryGap>(entry.Value);
+            }
+
+            Dictionary<Guid, List<uint>> announcedEpochs = new Dictionary<Guid, List<uint>>(
+                _announcedEpochs.Count
+            );
+            foreach (KeyValuePair<Guid, List<uint>> entry in _announcedEpochs)
+            {
+                announcedEpochs[entry.Key] = new List<uint>(entry.Value);
+            }
+
+            return new ReportState(
+                pendingGaps,
+                new Dictionary<(Guid PlayerId, uint Epoch), ulong>(_departedSenders),
+                announcedEpochs,
+                new Dictionary<Guid, SenderProgress>(_senders),
+                new HashSet<Guid>(_staleSenders),
+                _unadvisedUnsupportedGap,
+                _counters
+            );
+        }
+
+        private void RestoreReportState(ReportState saved)
+        {
+            _pendingGaps.Clear();
+            foreach (
+                KeyValuePair<
+                    (Guid PlayerId, uint Epoch),
+                    List<DeliveryGap>
+                > entry in saved.PendingGaps
+            )
+            {
+                _pendingGaps[entry.Key] = entry.Value;
+            }
+
+            _departedSenders.Clear();
+            foreach (
+                KeyValuePair<(Guid PlayerId, uint Epoch), ulong> entry in saved.DepartedSenders
+            )
+            {
+                _departedSenders[entry.Key] = entry.Value;
+            }
+
+            _announcedEpochs.Clear();
+            foreach (KeyValuePair<Guid, List<uint>> entry in saved.AnnouncedEpochs)
+            {
+                _announcedEpochs[entry.Key] = entry.Value;
+            }
+
+            _senders = saved.Senders;
+            _staleSenders.Clear();
+            _staleSenders.UnionWith(saved.StaleSenders);
+            _unadvisedUnsupportedGap = saved.UnadvisedUnsupportedGap;
+            _counters = saved.Counters;
         }
 
         private bool TryRetireDeparted(Guid playerId, uint epoch, out string? diagnostic)
