@@ -31,6 +31,9 @@ namespace SignalFish.Client.E2E
 
         private const int SnapshotBytes = 660;
 
+        /// <summary>The wire id of the <c>zstd_stream</c> codec.</summary>
+        private const int ZstdStreamCodecId = 1;
+
         private const int InputBytes = 60;
 
         private static readonly string[] CompactRequest =
@@ -284,9 +287,11 @@ namespace SignalFish.Client.E2E
             try
             {
                 (string gameName, RoomMembership aliceSeat, _) = await JoinPairAsync(alice, bob);
+                aliceWire.TakeBroadcastCodecs();
                 List<byte[]> before = Snapshots(0, 20);
                 SendAll(alice, aliceWire, before);
                 AssertInOrder(await ReceiveGameDataAsync(bob, 20), aliceSeat.PlayerId, before);
+                AssertOneStream(aliceWire.TakeBroadcastCodecs(), before.Count, "before the join");
 
                 await E2EHarness.JoinRoomAsync(carol, gameName, "carol", aliceSeat.RoomCode);
                 await E2EHarness.WaitForEventAsync(alice, e =>
@@ -298,6 +303,8 @@ namespace SignalFish.Client.E2E
                 AssertInOrder(await ReceiveGameDataAsync(carol, 20), aliceSeat.PlayerId, after);
                 AssertInOrder(await ReceiveGameDataAsync(bob, 20), aliceSeat.PlayerId, after);
                 AssertCompressed(afterBytes, after);
+                // The PlayerJoined reset starts a new stream that carol can decode.
+                AssertOneStream(aliceWire.TakeBroadcastCodecs(), after.Count, "after the join");
             }
             finally
             {
@@ -669,6 +676,30 @@ namespace SignalFish.Client.E2E
                     $"seq continuity at message {i}"
                 );
             }
+        }
+
+        /// <summary>
+        /// Asserts that <paramref name="sections"/> is one
+        /// <c>zstd_stream</c> stream: <paramref name="count"/> frames, all
+        /// <c>zstd_stream</c>, a reset first and no reset after it.
+        /// </summary>
+        private static void AssertOneStream(
+            List<(int Codec, bool Reset)> sections,
+            int count,
+            string when
+        )
+        {
+            Assert.That(sections, Has.Count.EqualTo(count), $"broadcast frames {when}");
+            Assert.That(
+                sections.Select(section => section.Codec),
+                Is.All.EqualTo(ZstdStreamCodecId),
+                $"every frame {when} uses zstd_stream"
+            );
+            Assert.That(
+                sections.Select(section => section.Reset),
+                Is.EqualTo(Enumerable.Range(0, count).Select(index => index == 0)),
+                $"the stream {when} resets on its first frame only"
+            );
         }
 
         private static void AssertCompressed(long wireBytes, List<byte[]> payloads)
