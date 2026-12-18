@@ -1524,6 +1524,8 @@ namespace SignalFish.Client.Tests.V3
                 even.Add(Gap(departed, 2UL * index, 2UL * index));
             }
 
+            // PlayerLeft fenced the departed seat against a delayed reconnect.
+            Assert.That(state.RetiredReconnectCount, Is.EqualTo(1));
             units += 256UL;
             Assert.That(
                 state.RecordReport(
@@ -1535,6 +1537,10 @@ namespace SignalFish.Client.Tests.V3
                 diagnostic
             );
             Assert.That(state.OutstandingGaps, Is.EqualTo(768));
+
+            // A report's retirement leaves the reconnect fence alone.
+            Assert.That(state.RetiredReconnectCount, Is.EqualTo(1));
+            Assert.That(state.RetiredReconnectOrderCount, Is.EqualTo(1));
 
             // The departed sender is fully retired: a later frame from it has no baseline.
             AssertRefused(
