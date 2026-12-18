@@ -134,6 +134,11 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- A `DeliveryReport` that reaches the 1,024 pending-gap bound is no longer
+  refused when it completes the tail of a departed sender: the client counts
+  the ranges left after that sender retires, so a valid report keeps the
+  connection. A report that leaves more than the bound is still refused, with
+  no state change.
 - With the default options, a client no longer refuses relayed game
   data of 65,534 bytes or more as a `ProtocolViolation` (the payload
   became a gap). After `ProtocolInfo` gives `max_outbound_message_size`
