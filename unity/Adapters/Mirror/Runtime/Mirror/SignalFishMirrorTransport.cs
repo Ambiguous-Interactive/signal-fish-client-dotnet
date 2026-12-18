@@ -154,21 +154,25 @@ namespace SignalFish.Client.Adapters.Mirror
         /// <summary>The kind of Mirror-facing fact staged for the next early update.</summary>
         private enum StagedKind : byte
         {
-            PeerStarted = 0,
-            PeerStopped = 1,
-            ClientConnected = 2,
-            ClientFailed = 3,
-            ClientDropped = 4,
-            ServerError = 5,
-            ClientTransportException = 6,
+            [Obsolete("This value only exists so a default StagedEvent stages no fact.")]
+            None = 0,
+            PeerStarted = 1,
+            PeerStopped = 2,
+            ClientConnected = 3,
+            ClientFailed = 4,
+            ClientDropped = 5,
+            ServerError = 6,
+            ClientTransportException = 7,
         }
 
         /// <summary>Per-side Mirror session state.</summary>
         private enum SessionSideState : byte
         {
-            Stopped = 0,
-            Starting = 1,
-            Started = 2,
+            [Obsolete("This value only exists so the enum default (0) is not a session state.")]
+            None = 0,
+            Stopped = 1,
+            Starting = 2,
+            Started = 3,
         }
 
         /// <summary>The outbound queue bound, in frames.</summary>

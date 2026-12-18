@@ -3,12 +3,12 @@
     Runs every C# source-convention lint in one pwsh process (CI entry point).
 
 .DESCRIPTION
-    Consolidates the six convention lints that used to be six separate CI
-    steps into one step: the dependency allowlist (zero-dependencies),
-    no-linq, no-this-qualification,
-    comment-form, test-names, and member-order. Each linter is invoked
+    Consolidates the seven convention lints into one CI step: the
+    dependency allowlist (zero-dependencies), no-linq,
+    no-this-qualification, comment-form, test-names, member-order, and
+    enum-zero. Each linter is invoked
     in-process with `&` (its `exit` sets $LASTEXITCODE and returns control),
-    so the step costs one pwsh startup instead of six and its wall time
+    so the step costs one pwsh startup instead of seven and its wall time
     stays flat as lints are added. Every linter always runs so one run
     reports every violated convention; the failure summary names each
     failing script.
@@ -40,7 +40,8 @@ $linters = @(
     'lint-no-this-qualification.ps1',
     'lint-comment-form.ps1',
     'lint-test-names.ps1',
-    'lint-member-order.ps1'
+    'lint-member-order.ps1',
+    'lint-enum-zero.ps1'
 )
 
 $failed = New-Object 'System.Collections.Generic.List[string]'

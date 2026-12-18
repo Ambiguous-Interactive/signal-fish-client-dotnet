@@ -11,6 +11,12 @@ namespace SignalFish.Client.Protocol
     /// </summary>
     internal enum GameDataFormatToken : byte
     {
+        /// <summary>Sentinel for <c>default(GameDataFormatToken)</c>; not a wire token.</summary>
+        [Obsolete(
+            "This value only exists so the enum default (0) is not a format token. It never reaches the wire."
+        )]
+        None = 0,
+
         /// <summary>JSON text frames (the negotiation default).</summary>
         Json = 1,
 

@@ -124,7 +124,8 @@ the outcome in [improvement-log.md](./improvement-log.md) (see rule 15).
     the sentinel only as `default(TEnum)` — a named reference fails the
     build under `-warnaserror`. This makes `default(...)` vs valid values
     compiler-distinguishable (`default(GameDataClass)` must never mean
-    "reliable").
+    "reliable"). Enforced by `scripts/lint-enum-zero.ps1` (src/, tests/
+    and unity/; exceptions need an allowlist entry with a reason).
 18. **No `this.` qualification; private fields are `_camelCase`.** The
     underscore prefix is what makes unqualified access unambiguous. The
     `this.` ban is enforced by `scripts/lint-no-this-qualification.ps1`
@@ -146,7 +147,7 @@ the outcome in [improvement-log.md](./improvement-log.md) (see rule 15).
     methods; within a category, accessibility ascends
     public → protected → internal → private, and static precedes instance
     for fields and properties. Enforced by
-    `scripts/lint-member-order.ps1`; CI runs all six convention lints via
+    `scripts/lint-member-order.ps1`; CI runs all seven convention lints via
     `scripts/lint-conventions.ps1` (hook + CI).
 22. **PLAN.md is a rolling-wave plan — in-progress and future work only**
     (local-only, gitignored, 300-line budget: run
@@ -186,7 +187,7 @@ guidance.
 | `pwsh -NoProfile -File scripts/generate-skills-index.ps1` | Regenerate `.llm/skills/index.md` |
 | `pwsh -NoProfile -File scripts/lint-file-sizes.ps1` | Enforce the 300-line limit |
 | `pwsh -NoProfile -File scripts/lint-llm-instructions.ps1` | Validate the whole `.llm` system |
-| `pwsh -NoProfile -File scripts/lint-conventions.ps1` | Run all six C# convention lints in one pass |
+| `pwsh -NoProfile -File scripts/lint-conventions.ps1` | Run all seven C# convention lints in one pass |
 | `pwsh -NoProfile -File scripts/tests/run-all.ps1` | Run the automation self-tests |
 
 ## Naming Conventions
