@@ -35,6 +35,16 @@ namespace X
         First,
     }
 
+    internal enum Marked
+    {
+        [Obsolete("Sentinel.")]
+        [Marker(new int[] { 1, 2 })]
+        None = 0,
+
+        [Marker(new[] { 3 })]
+        Valid = 1,
+    }
+
     internal enum @Escaped : global::System.Byte
     {
         [global::System.Obsolete("Sentinel.")]
@@ -81,6 +91,12 @@ namespace X
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/second.cs')
     Assert-True ($run.ExitCode -ne 0) 'a second 0 member after the sentinel fails'
     Assert-OutputContains -Run $run -Pattern '0 value is Off' 'the second 0 member is named'
+
+    $braced = (Join-Path $repo 'src/nested.cs') -replace '\\', '/'
+    Write-TestFile -Path $braced -Content 'namespace X { public enum Mode { [Marker(new int[] { 1 })] On = 1, Off = 0 } }'
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/nested.cs')
+    Assert-True ($run.ExitCode -ne 0) 'a brace in an attribute does not end the enum body'
+    Assert-OutputContains -Run $run -Pattern '0 value is Off' 'the member after the brace is read'
 
     $lower = (Join-Path $repo 'src/lower.cs') -replace '\\', '/'
     Write-TestFile -Path $lower -Content 'namespace X { public enum Mode { [System.Obsolete("S.")] none = 0, On = 1 } }'
@@ -144,7 +160,7 @@ namespace X
     # 9. The full sweep (no -Paths) finds every seeded violation.
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo)
     Assert-True ($run.ExitCode -ne 0) 'default sweep finds violations'
-    Assert-OutputContains -Run $run -Pattern '12 violation' 'violation count reported'
+    Assert-OutputContains -Run $run -Pattern '13 violation' 'violation count reported'
 
     # 10. A repo under a folder named Temp (Windows %TEMP%) is still
     #     scanned; only Temp folders inside the repo are skipped.

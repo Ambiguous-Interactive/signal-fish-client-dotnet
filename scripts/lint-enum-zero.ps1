@@ -146,6 +146,21 @@ function Get-BlankedSource {
     return -join $chars
 }
 
+# The index of the bracket that closes the one at $Start, or -1. The text
+# is blanked, so brackets in comments and strings do not count.
+function Find-Closing {
+    param([string]$Text, [int]$Start, [char]$Open, [char]$Close)
+    $depth = 0
+    for ($k = $Start; $k -lt $Text.Length; $k++) {
+        if ($Text[$k] -eq $Open) { $depth++ }
+        elseif ($Text[$k] -eq $Close) {
+            $depth--
+            if ($depth -eq 0) { return $k }
+        }
+    }
+    return -1
+}
+
 # The value of an integer literal initializer, or $null when it is not one.
 function Get-LiteralValue {
     param([string]$Initializer)
@@ -206,7 +221,8 @@ foreach ($target in $targets) {
         $name = $match.Groups[1].Value
         $line = 1 + ($blank.Substring(0, $match.Index).Split("`n").Length - 1)
         $bodyStart = $match.Index + $match.Length
-        $bodyEnd = $blank.IndexOf('}', $bodyStart)
+        # The body can hold braces, as in [Marker(new[] { 1 })].
+        $bodyEnd = Find-Closing -Text $blank -Start ($bodyStart - 1) -Open '{' -Close '}'
         if ($bodyEnd -lt 0) {
             $violations.Add("$relative($line): enum $name has no closing brace.")
             continue
@@ -219,8 +235,8 @@ foreach ($target in $targets) {
         $depth = 0
         $current = New-Object System.Text.StringBuilder
         foreach ($ch in $body.ToCharArray()) {
-            if ($ch -eq '(' -or $ch -eq '[') { $depth++ }
-            if ($ch -eq ')' -or $ch -eq ']') { $depth-- }
+            if ($ch -eq '(' -or $ch -eq '[' -or $ch -eq '{') { $depth++ }
+            if ($ch -eq ')' -or $ch -eq ']' -or $ch -eq '}') { $depth-- }
             if ($ch -eq ',' -and $depth -eq 0) {
                 $members.Add($current.ToString()); [void]$current.Clear()
                 continue
@@ -234,8 +250,16 @@ foreach ($target in $targets) {
         $unknown = $null
         $zeros = New-Object 'System.Collections.Generic.List[object]'
         foreach ($member in $members) {
-            $attributes = [regex]::Matches($member, '\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value }
-            $rest = ([regex]::Replace($member, '\[[^\]]*\]', '')).Trim()
+            # Leading attribute lists, matched by bracket depth: an argument
+            # can hold brackets (new int[] { 1 }).
+            $attributes = New-Object 'System.Collections.Generic.List[string]'
+            $rest = $member.Trim()
+            while ($rest.StartsWith('[')) {
+                $close = Find-Closing -Text $rest -Start 0 -Open '[' -Close ']'
+                if ($close -lt 0) { break }
+                $attributes.Add($rest.Substring(1, $close - 1))
+                $rest = $rest.Substring($close + 1).Trim()
+            }
             if (-not $rest) { continue }
             if ($rest -notmatch '^@?(\w+)\s*(?:=\s*([\s\S]+))?$') { continue }
             $memberName = $Matches[1]
