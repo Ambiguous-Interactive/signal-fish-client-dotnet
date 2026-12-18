@@ -7,16 +7,18 @@
     Repo rule 17 (.llm/context.md): every enum's `0` value is a non-valid
     `None` sentinel, marked `[Obsolete]`, so `default(TEnum)` can never mean
     a valid value (`default(GameDataClass)` must never mean "reliable").
-    For each enum declaration, this lint finds the member whose value is 0
+    For each enum declaration, this lint finds every member whose value is 0
     (an explicit `= 0`, or the first member when it has no initializer).
-    That member must be named `None` and carry an `[Obsolete]` attribute.
-    An enum with no 0 member also fails: its default is an unnamed value.
+    Each such member must be named `None` (case-sensitive) and carry an
+    `[Obsolete]` attribute. An enum with no 0 member also fails: its
+    default is an unnamed value.
 
     The scan is string-aware: comments and string/char literal contents are
     blanked before any brace or member is examined. A member initializer
     that is not an integer literal (an expression or another member's name)
-    makes the values after it unknown; the lint then reports the enum only
-    when no member is known to be 0 and the first member is not `None`.
+    makes its value, and the implicit values after it, unknown. The lint
+    fails closed: when no member is known to be 0 and a value is unknown,
+    it reports the enum, so write the sentinel as a literal `None = 0`.
 
     Exceptions go in $Allowlist below as "path:EnumName", each with the
     reason in a comment. Run standalone, from CI (via lint-conventions.ps1),
@@ -139,10 +141,13 @@ if ($Paths -and @($Paths).Count -gt 0) {
         Where-Object { $_.EndsWith('.cs', [System.StringComparison]::OrdinalIgnoreCase) })
 }
 else {
+    # Match build and Unity cache folders inside the repo only: the repo
+    # itself can sit under a folder named Temp (Windows %TEMP%).
+    $rootLength = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/').Length
     $targets = [string[]]@('src', 'tests', 'unity' | ForEach-Object { Join-Path $RepoRoot $_ } |
         Where-Object { Test-Path -LiteralPath $_ } |
         ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Include '*.cs' } |
-        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|Library|Temp)[\\/]' } |
+        Where-Object { $_.FullName.Substring($rootLength) -notmatch '[\\/](bin|obj|Library|Temp)[\\/]' } |
         ForEach-Object { $_.FullName })
 }
 [System.Array]::Sort($targets, [System.StringComparer]::Ordinal)
@@ -175,7 +180,7 @@ foreach ($target in $targets) {
 
     $text = [System.IO.File]::ReadAllText($target)
     $blank = Get-BlankedSource -Text $text
-    foreach ($match in [regex]::Matches($blank, '\benum\s+(\w+)\s*(?::\s*[\w.]+\s*)?\{')) {
+    foreach ($match in [regex]::Matches($blank, '\benum\s+@?(\w+)\s*(?::\s*[\w.:]+\s*)?\{')) {
         $enumCount++
         $name = $match.Groups[1].Value
         $line = 1 + ($blank.Substring(0, $match.Index).Split("`n").Length - 1)
@@ -205,17 +210,18 @@ foreach ($target in $targets) {
 
         $value = [decimal]-1
         $known = $true
-        $first = $null
-        $zero = $null
+        $unknown = $false
+        $zeros = New-Object 'System.Collections.Generic.List[object]'
         foreach ($member in $members) {
             $attributes = [regex]::Matches($member, '\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value }
             $rest = ([regex]::Replace($member, '\[[^\]]*\]', '')).Trim()
             if (-not $rest) { continue }
-            if ($rest -notmatch '^(\w+)\s*(?:=\s*([\s\S]+))?$') { continue }
+            if ($rest -notmatch '^@?(\w+)\s*(?:=\s*([\s\S]+))?$') { continue }
             $memberName = $Matches[1]
             $initializer = if ($Matches.ContainsKey(2)) { $Matches[2] } else { $null }
-            $obsolete = @($attributes | Where-Object { $_ -match '(^|[\s,])(System\.)?Obsolete(Attribute)?\b' }).Count -gt 0
-            if ($null -eq $first) { $first = [pscustomobject]@{ Name = $memberName; Obsolete = $obsolete } }
+            $obsolete = @($attributes | Where-Object {
+                    $_ -match '(^|[\s,])(global::)?(System\.)?Obsolete(Attribute)?\b'
+                }).Count -gt 0
             if ($initializer) {
                 $literal = Get-LiteralValue -Initializer $initializer
                 if ($null -eq $literal) { $known = $false } else { $value = [decimal]$literal; $known = $true }
@@ -223,27 +229,37 @@ foreach ($target in $targets) {
             elseif ($known) {
                 $value++
             }
-            if ($known -and $value -eq 0 -and $null -eq $zero) {
-                $zero = [pscustomobject]@{ Name = $memberName; Obsolete = $obsolete }
+            if (-not $known) {
+                $unknown = $true
+                continue
+            }
+            if ($value -eq 0) {
+                $zeros.Add([pscustomobject]@{ Name = $memberName; Obsolete = $obsolete })
             }
         }
 
-        if ($null -eq $zero) {
-            if ($null -ne $first -and $first.Name -eq 'None' -and -not $known) { continue }
+        if ($zeros.Count -eq 0) {
+            if ($unknown) {
+                $violations.Add(
+                    "$relative($line): enum ${name}: no member is a literal 0, and the lint cannot read every value. " +
+                    'Write the sentinel as a literal [Obsolete] None = 0, or add an allowlist entry (rule 17).')
+                continue
+            }
             $violations.Add(
                 "$relative($line): enum $name has no 0 member, so default($name) is an unnamed value. " +
                 'Add an [Obsolete] None = 0 sentinel (rule 17).')
             continue
         }
-        if ($zero.Name -ne 'None') {
-            $violations.Add(
-                "$relative($line): enum ${name}'s 0 value is $($zero.Name), so default($name) is a valid value. " +
-                'Make 0 an [Obsolete] None sentinel and number the valid members from 1 (rule 17).')
-            continue
-        }
-        if (-not $zero.Obsolete) {
-            $violations.Add(
-                "$relative($line): enum ${name}'s None = 0 sentinel is not marked [Obsolete] (rule 17).")
+        foreach ($zero in $zeros) {
+            if ($zero.Name -cne 'None') {
+                $violations.Add(
+                    "$relative($line): enum ${name}'s 0 value is $($zero.Name), so default($name) is a valid value. " +
+                    'Make 0 an [Obsolete] None sentinel and number the valid members from 1 (rule 17).')
+            }
+            elseif (-not $zero.Obsolete) {
+                $violations.Add(
+                    "$relative($line): enum ${name}'s None = 0 sentinel is not marked [Obsolete] (rule 17).")
+            }
         }
     }
 

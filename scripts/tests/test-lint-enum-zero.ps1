@@ -34,6 +34,13 @@ namespace X
         None,
         First,
     }
+
+    internal enum @Escaped : global::System.Byte
+    {
+        [global::System.Obsolete("Sentinel.")]
+        @None = 0,
+        Valid = 1,
+    }
 }
 '@
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/clean.cs')
@@ -67,7 +74,40 @@ namespace X
     Assert-True ($run.ExitCode -ne 0) 'an enum with no 0 member fails'
     Assert-OutputContains -Run $run -Pattern 'has no 0 member' 'the message says no member is 0'
 
-    # 6. Enum-like text in comments and strings is not an enum.
+    # 6. Every 0 member is checked, the name is case-sensitive, escaped
+    #    identifiers are read, and an unknown value fails closed.
+    $second = (Join-Path $repo 'src/second.cs') -replace '\\', '/'
+    Write-TestFile -Path $second -Content 'namespace X { public enum Mode { [System.Obsolete("S.")] None = 0, Off = 0, On = 1 } }'
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/second.cs')
+    Assert-True ($run.ExitCode -ne 0) 'a second 0 member after the sentinel fails'
+    Assert-OutputContains -Run $run -Pattern '0 value is Off' 'the second 0 member is named'
+
+    $lower = (Join-Path $repo 'src/lower.cs') -replace '\\', '/'
+    Write-TestFile -Path $lower -Content 'namespace X { public enum Mode { [System.Obsolete("S.")] none = 0, On = 1 } }'
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/lower.cs')
+    Assert-True ($run.ExitCode -ne 0) 'a lower-case none sentinel fails'
+
+    $escaped = (Join-Path $repo 'src/escaped.cs') -replace '\\', '/'
+    Write-TestFile -Path $escaped -Content 'namespace X { public enum @Mode { @Off = 0, On = 1 } }'
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/escaped.cs')
+    Assert-True ($run.ExitCode -ne 0) 'an escaped enum name is checked'
+    Assert-OutputContains -Run $run -Pattern '0 value is Off' 'an escaped member name is read'
+
+    $unknown = (Join-Path $repo 'src/unknown.cs') -replace '\\', '/'
+    Write-TestFile -Path $unknown -Content @'
+namespace X
+{
+    internal static class K { internal const int Zero = 0; }
+    public enum Named { None = K.Zero, On = 1 }
+    public enum Shifted { None = 1, On = 1 << 1 }
+}
+'@
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/unknown.cs')
+    Assert-True ($run.ExitCode -ne 0) 'an initializer the lint cannot read fails closed'
+    Assert-OutputContains -Run $run -Pattern 'enum Named: no member is a literal 0' 'a constant sentinel is reported'
+    Assert-OutputContains -Run $run -Pattern 'enum Shifted: no member is a literal 0' 'an expression is reported'
+
+    # 7. Enum-like text in comments and strings is not an enum.
     $text = (Join-Path $repo 'src/text.cs') -replace '\\', '/'
     Write-TestFile -Path $text -Content @'
 namespace X
@@ -84,7 +124,7 @@ namespace X
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/text.cs')
     Assert-Equal 0 $run.ExitCode 'enum text in comments and strings is ignored'
 
-    # 7. tests/ and unity/ are in scope.
+    # 8. tests/ and unity/ are in scope.
     $testFile = (Join-Path $repo 'tests/t.cs') -replace '\\', '/'
     Write-TestFile -Path $testFile -Content 'namespace X { internal sealed class T { private enum Bucket { First, Second } } }'
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'tests/t.cs')
@@ -94,10 +134,19 @@ namespace X
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'unity/Adapters/A/Runtime/a.cs')
     Assert-True ($run.ExitCode -ne 0) 'unity/ files are in scope'
 
-    # 8. The full sweep (no -Paths) finds every seeded violation.
+    # 9. The full sweep (no -Paths) finds every seeded violation.
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo)
     Assert-True ($run.ExitCode -ne 0) 'default sweep finds violations'
-    Assert-OutputContains -Run $run -Pattern '6 violation' 'violation count reported'
+    Assert-OutputContains -Run $run -Pattern '11 violation' 'violation count reported'
+
+    # 10. A repo under a folder named Temp (Windows %TEMP%) is still
+    #     scanned; only Temp folders inside the repo are skipped.
+    $nested = Join-Path $repo 'Temp/inner'
+    Write-TestFile -Path ((Join-Path $nested 'src/bad.cs') -replace '\\', '/') -Content 'namespace X { enum Step { Start } }'
+    Write-TestFile -Path ((Join-Path $nested 'unity/Temp/cache.cs') -replace '\\', '/') -Content 'namespace X { enum Cached { Start } }'
+    $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $nested)
+    Assert-True ($run.ExitCode -ne 0) 'a repo under a Temp folder is scanned'
+    Assert-OutputContains -Run $run -Pattern '1 violation' 'Temp folders inside the repo are skipped'
 }
 finally {
     Remove-TestRepo -Path $repo
