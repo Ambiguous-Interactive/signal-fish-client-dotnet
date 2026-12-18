@@ -208,6 +208,16 @@ if ($thisTargets.Count -gt 0) {
         $failed = $true
     }
 
+    Write-Host 'pre-commit: enforcing the enum zero sentinel rule...'
+    $enumLinter = Join-Path $repoRoot 'scripts/lint-enum-zero.ps1'
+    $result = Invoke-LintStep -ScriptPath $enumLinter -Params @{ RepoRoot = $repoRoot; Paths = $thisTargets }
+    if ($result.ExitCode -ne 0) {
+        foreach ($line in $result.Output) { Write-Host "    | $line" }
+        Write-Host 'pre-commit: enum-zero lint failed. Run:' -ForegroundColor Red
+        Write-Host '  pwsh -NoProfile -File scripts/lint-enum-zero.ps1' -ForegroundColor Red
+        $failed = $true
+    }
+
     Write-Host 'pre-commit: enforcing the canonical member order...'
     $orderLinter = Join-Path $repoRoot 'scripts/lint-member-order.ps1'
     $result = Invoke-LintStep -ScriptPath $orderLinter -Params @{ RepoRoot = $repoRoot; Paths = $thisTargets }

@@ -19,6 +19,8 @@ namespace SignalFish.Client.Tests.V3
     {
         private enum MonotonicBucket
         {
+            [Obsolete("This value only exists so the enum default (0) is not a counter bucket.")]
+            None = 0,
             ReliableDelivered,
             LatestDelivered,
             VolatileDelivered,
