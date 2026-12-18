@@ -692,6 +692,7 @@ namespace SignalFish.Client.Tests.Async
                 the new round down to the v2 relay floor. The expected bytes
                 are the vendored v3 Authenticate sample itself, so the
                 options → handshake → encoder chain is pinned byte-exactly.
+                The sample has no compact request, so the option is off.
             */
             TransportFactory factory = new TransportFactory();
             FakeTransport first = factory.Create();
@@ -708,7 +709,8 @@ namespace SignalFish.Client.Tests.Async
                 protocolVersion: 3,
                 supportedTransports: V3AdvertisedTransports,
                 supportedTopologies: V3AdvertisedTopologies,
-                requestedCapabilities: V3RequestedCapabilities
+                requestedCapabilities: V3RequestedCapabilities,
+                compactGameData: false
             );
             await ConnectJoinRoomAsync(client, first);
 
@@ -765,6 +767,47 @@ namespace SignalFish.Client.Tests.Async
             await client.DisposeAsync();
         }
 
+        [Test]
+        public async Task ReconnectHandshakeRequestsCompactGameDataByDefaultOnV3()
+        {
+            /*
+                A v3 reconnect round asks for compact frames (#182) without
+                the app listing the token, beside the app's own tokens, and
+                so for codecs too.
+            */
+            TransportFactory factory = new TransportFactory();
+            FakeTransport first = factory.Create();
+            SignalFishClient client = BuildPolicyClient(
+                first,
+                new ReconnectPolicy(
+                    factory.Create,
+                    initialBackoffMilliseconds: 0,
+                    maxBackoffMilliseconds: 0
+                ),
+                protocolVersion: 3,
+                requestedCapabilities: V3RequestedCapabilities
+            );
+            await ConnectJoinRoomAsync(client, first);
+
+            first.FailPendingReceive(4003);
+            await NextEventAsync(client); // Disconnected
+            await NextEventAsync(client); // Reconnecting (0 backoff)
+
+            await AdvanceUntilAsync(client, () => factory.Called >= 2, "round 2 opens");
+            FakeTransport second = factory.Last!;
+            await NextEventAsync(client); // TransportReady
+
+            await WaitForSentTextAsync(second, 1, "the fresh round re-authenticates");
+            Assert.That(
+                second.SentText[0],
+                Does.EndWith(
+                    "\"requested_capabilities\": [\"room_operation_ids\", \"compact_game_data\", "
+                        + "\"game_data_codecs\"], \"game_data_codecs\": [0, 1]}}"
+                )
+            );
+            await client.DisposeAsync();
+        }
+
         private SignalFishClient BuildPolicyClient(
             FakeTransport initial,
             ReconnectPolicy policy,
@@ -778,7 +821,8 @@ namespace SignalFish.Client.Tests.Async
             IReadOnlyList<string>? supportedTransports = null,
             IReadOnlyList<string>? supportedTopologies = null,
             IReadOnlyList<string>? requestedCapabilities = null,
-            string? gameDataFormat = null
+            string? gameDataFormat = null,
+            bool compactGameData = true
         )
         {
             _clock = new VirtualClock();
@@ -799,7 +843,7 @@ namespace SignalFish.Client.Tests.Async
                     supportedTopologies: supportedTopologies,
                     requestedCapabilities: requestedCapabilities,
                     gameDataFormat: gameDataFormat
-                )
+                ).WithCompactGameData(compactGameData)
             );
         }
 

@@ -330,6 +330,7 @@ namespace SignalFish.Client.Async
         {
             AuthenticateMessage handshake = GameDataCodecNegotiation.ApplyRequest(
                 message,
+                _options.CompactGameData,
                 _options.GameDataCodecs
             );
 
@@ -1067,6 +1068,7 @@ namespace SignalFish.Client.Async
                     requestedCapabilities: _options.RequestedCapabilities,
                     connectToken: _options.ConnectToken
                 ),
+                _options.CompactGameData,
                 _options.GameDataCodecs
             );
         }

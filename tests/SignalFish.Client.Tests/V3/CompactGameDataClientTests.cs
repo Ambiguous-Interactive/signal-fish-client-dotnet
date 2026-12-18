@@ -197,8 +197,9 @@ namespace SignalFish.Client.Tests.V3
             /*
                 Park the first compact handshake mid-send and fill the one
                 queue slot with a second one. A third handshake without the
-                request is refused, and must not replace what the queued
-                handshakes asked for.
+                request (no protocol version, so no default request) is
+                refused, and must not replace what the queued handshakes
+                asked for.
             */
             TaskCompletionSource<bool> wire = new TaskCompletionSource<bool>();
             transport.HoldSendsUntil(wire);
@@ -218,9 +219,7 @@ namespace SignalFish.Client.Tests.V3
                 "the first handshake is on the wire"
             );
             Assert.That(client.SendAuthenticate(compact).Accepted, Is.True);
-            CommandSend refused = client.SendAuthenticate(
-                new AuthenticateMessage(appId: "plain", protocolVersion: 3)
-            );
+            CommandSend refused = client.SendAuthenticate(new AuthenticateMessage(appId: "plain"));
             Assert.That(refused.Refusal, Is.EqualTo(AdmissionError.SendBufferFull));
 
             wire.TrySetResult(true);

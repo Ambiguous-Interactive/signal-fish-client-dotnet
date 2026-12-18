@@ -255,6 +255,7 @@ namespace SignalFish.Client.Polling
             */
             AuthenticateMessage handshake = GameDataCodecNegotiation.ApplyRequest(
                 message,
+                _options.CompactGameData,
                 _options.GameDataCodecs
             );
             _deliveryGate.NoteRequestedFormat(handshake.GameDataFormat);

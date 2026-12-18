@@ -35,6 +35,14 @@ Inject `SystemClock.Instance` for production or a virtual
 | `heartbeatTimeoutMilliseconds` | `int` | `60000` | Liveness timeout: no server frame within this window declares the session dead at the next poll. |
 | `violationPolicy` | `DeliveryViolationPolicy` | `DeliveryViolationPolicy.Quarantine` | Response to delivery-accountability violations (see [Delivery](delivery.md)). |
 
+`WithCompactGameData(bool enabled)` returns a copy that asks for compact
+game data or never asks (`CompactGameData`, default `true`): when on, a
+handshake that asks for protocol v3 or higher requests
+`compact_game_data`; when off, the handshake drops the token, and codecs
+go with it. A server that does not echo the request keeps the
+connection on its v3 frames, with no error (see
+[Delivery](delivery.md#compact-game-data)).
+
 `WithGameDataCodecs(bool enabled)` returns a copy with game-data codecs
 on or off (`GameDataCodecs`, default `true`): when on, a v3 handshake that
 asks for compact game data also asks for codecs (see

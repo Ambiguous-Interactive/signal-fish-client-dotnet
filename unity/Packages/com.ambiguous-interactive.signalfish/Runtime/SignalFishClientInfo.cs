@@ -25,13 +25,17 @@ namespace SignalFish.Client
 
         /// <summary>
         /// The <c>Authenticate.requested_capabilities</c> token that asks
-        /// for compact game-data frames (protocol v3 only). The capability
+        /// for compact game-data frames (protocol v3 only). The SDK owns
+        /// it: with the client option <c>CompactGameData</c> on (the
+        /// default), every handshake that asks for protocol version 3 or
+        /// higher requests it, the automatic reconnects too; with the
+        /// option off, the handshake drops it. List it yourself only to ask
+        /// on a handshake without a protocol version. The capability
         /// applies after <c>ProtocolInfo.capabilities</c> echoes it: game
         /// data then arrives in compact binary frames, and binary sends
         /// (which still need a negotiated non-JSON game-data format)
         /// become compact frames and can use the latest and volatile
-        /// classes. Add it to <c>SignalFishClientOptions.RequestedCapabilities</c>
-        /// too, so a reconnect requests it again.
+        /// classes. Without the echo, the connection keeps its v3 frames.
         /// </summary>
         public const string CompactGameDataCapability = "compact_game_data";
 

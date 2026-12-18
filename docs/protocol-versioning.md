@@ -18,11 +18,13 @@ it (all names from `SignalFish.Client.Protocol.MessageKind`):
   always reliable and shares the sender's per-room sequence stream with
   their JSON frames (`BinaryGameDataFrame`) unless compact game data is
   negotiated.
-- **Compact game data** — the optional `compact_game_data` capability
-  (requested in `requested_capabilities`, applied when `ProtocolInfo`
+- **Compact game data** — the `compact_game_data` capability
+  (requested by default in the `requested_capabilities` of every
+  handshake that asks for v3 or higher, applied when `ProtocolInfo`
   echoes it): game data in both directions rides compact binary frames
   with a one-byte header and varint fields, and binary sends gain the
-  latest and volatile classes. See
+  latest and volatile classes. Without the echo, the connection keeps
+  its v3 frames. `WithCompactGameData(false)` turns the request off. See
   [Delivery](delivery.md#compact-game-data).
 - **Game-data codecs** — the optional `game_data_codecs` capability,
   requested automatically with compact game data (applied when

@@ -77,6 +77,20 @@ namespace SignalFish.Client.Polling
         public DeliveryViolationPolicy ViolationPolicy { get; }
 
         /// <summary>
+        /// Gets a value indicating whether a v3 handshake requests compact
+        /// game-data frames (<c>compact_game_data</c>; default
+        /// <see langword="true"/>). The SDK owns the token: on, every
+        /// handshake that asks for protocol version 3 or higher requests
+        /// it, and a handshake that lists it keeps it; off, it is removed
+        /// from every handshake, and codecs go with it. A handshake without
+        /// a protocol version keeps its v2 floor bytes. A server that does
+        /// not echo the request (its switch is off, or it is older than the
+        /// capability) keeps the connection on its v3 frames, with no
+        /// error. Set it with <see cref="WithCompactGameData"/>.
+        /// </summary>
+        public bool CompactGameData { get; private set; } = true;
+
+        /// <summary>
         /// Gets a value indicating whether a handshake that requests
         /// <c>compact_game_data</c> also requests automatic game-data
         /// codecs (<c>game_data_codecs</c>, protocol v3; default
@@ -165,6 +179,18 @@ namespace SignalFish.Client.Polling
             HeartbeatIntervalMilliseconds = heartbeatIntervalMilliseconds;
             HeartbeatTimeoutMilliseconds = heartbeatTimeoutMilliseconds;
             ViolationPolicy = violationPolicy;
+        }
+
+        /// <summary>
+        /// Returns a copy of these options that requests compact game-data
+        /// frames on a v3 handshake, or never requests them (see
+        /// <see cref="CompactGameData"/>).
+        /// </summary>
+        public PollingClientOptions WithCompactGameData(bool enabled)
+        {
+            PollingClientOptions copy = (PollingClientOptions)MemberwiseClone();
+            copy.CompactGameData = enabled;
+            return copy;
         }
 
         /// <summary>

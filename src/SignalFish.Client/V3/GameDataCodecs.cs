@@ -30,7 +30,9 @@ namespace SignalFish.Client.V3
 
     /// <summary>
     /// Helpers of the <c>game_data_codecs</c> negotiation: the SDK-owned
-    /// handshake token and the <c>GameDataCodecResyncRequested</c> payload.
+    /// handshake tokens (<c>compact_game_data</c> and
+    /// <c>game_data_codecs</c>) and the <c>GameDataCodecResyncRequested</c>
+    /// payload.
     /// </summary>
     internal static class GameDataCodecNegotiation
     {
@@ -49,53 +51,78 @@ namespace SignalFish.Client.V3
         }
 
         /// <summary>
-        /// The handshake as the wire carries it: with
+        /// The handshake as the wire carries it (#182). With
+        /// <paramref name="compactEnabled"/>, a handshake that asks for
+        /// protocol v3 or higher requests <c>compact_game_data</c>, and a
+        /// handshake that lists it keeps it; without, the token is removed.
+        /// A handshake without a protocol version or below v3 gets no new
+        /// token, so the v2 floor bytes never change. With
         /// <c>compact_game_data</c> requested, a protocol request of v3 or
-        /// the server default, and codecs <paramref name="enabled"/>, the
-        /// <c>game_data_codecs</c> token is added (the writer then lists
-        /// the codec ids); otherwise the token is removed. Codecs ride
-        /// compact frames, so they are never requested alone.
+        /// the server default, and <paramref name="codecsEnabled"/>, the
+        /// <c>game_data_codecs</c> token is added (the writer then lists the
+        /// codec ids); otherwise it is removed. Codecs ride compact frames,
+        /// so they are never requested alone. A server that does not echo a
+        /// token leaves the connection on its v3 frames.
         /// </summary>
         internal static AuthenticateMessage ApplyRequest(
             in AuthenticateMessage message,
-            bool enabled
+            bool compactEnabled,
+            bool codecsEnabled
         )
         {
             IReadOnlyList<string>? requested = message.RequestedCapabilities;
-            if (requested is null)
-            {
-                return message;
-            }
-
-            bool want =
-                enabled
-                && Contains(requested, SignalFishClientInfo.CompactGameDataCapability)
+            bool compactListed =
+                requested is not null
+                && Contains(requested, SignalFishClientInfo.CompactGameDataCapability);
+            bool wantCompact =
+                compactEnabled
+                && (compactListed || message.ProtocolVersion.GetValueOrDefault() >= 3);
+            bool wantCodecs =
+                codecsEnabled
+                && wantCompact
                 && (
                     !message.ProtocolVersion.HasValue
                     || message.ProtocolVersion.GetValueOrDefault() >= 3
                 );
-            bool has = Contains(requested, SignalFishClientInfo.GameDataCodecsCapability);
-            if (want == has)
+            bool codecsListed =
+                requested is not null
+                && Contains(requested, SignalFishClientInfo.GameDataCodecsCapability);
+            if (wantCompact == compactListed && wantCodecs == codecsListed)
             {
                 return message;
             }
 
-            List<string> tokens = new List<string>(requested.Count + 1);
-            for (int i = 0; i < requested.Count; i++)
+            int count = requested is null ? 0 : requested.Count;
+            List<string> tokens = new List<string>(count + 2);
+            for (int i = 0; i < count; i++)
             {
-                if (
-                    !string.Equals(
-                        requested[i],
+                string token = requested![i];
+                bool dropped =
+                    string.Equals(
+                        token,
                         SignalFishClientInfo.GameDataCodecsCapability,
                         StringComparison.Ordinal
                     )
-                )
+                    || (
+                        !wantCompact
+                        && string.Equals(
+                            token,
+                            SignalFishClientInfo.CompactGameDataCapability,
+                            StringComparison.Ordinal
+                        )
+                    );
+                if (!dropped)
                 {
-                    tokens.Add(requested[i]);
+                    tokens.Add(token);
                 }
             }
 
-            if (want)
+            if (wantCompact && !compactListed)
+            {
+                tokens.Add(SignalFishClientInfo.CompactGameDataCapability);
+            }
+
+            if (wantCodecs)
             {
                 tokens.Add(SignalFishClientInfo.GameDataCodecsCapability);
             }
