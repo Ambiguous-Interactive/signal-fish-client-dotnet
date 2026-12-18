@@ -16,9 +16,9 @@
     The scan is string-aware: comments and string/char literal contents are
     blanked before any brace or member is examined. A member initializer
     that is not an integer literal (an expression or another member's name)
-    makes its value, and the implicit values after it, unknown. The lint
-    fails closed: when no member is known to be 0 and a value is unknown,
-    it reports the enum, so write the sentinel as a literal `None = 0`.
+    makes its value unknown, and an unknown value can be 0. The lint fails
+    closed: it reports an enum with any unknown value, so write integer
+    literals, or add an allowlist entry with the reason.
 
     Exceptions go in $Allowlist below as "path:EnumName", each with the
     reason in a comment. Run standalone, from CI (via lint-conventions.ps1),
@@ -90,6 +90,27 @@ function Get-BlankedSource {
             $start = $i
             $verbatim = ($i -gt 0 -and $chars[$i - 1] -eq '@') -or
                 ($i -gt 1 -and $chars[$i - 1] -eq '$' -and $chars[$i - 2] -eq '@')
+        }
+        # A raw string literal ("""...""", C# 11) opens with three or more
+        # quotes and closes with a run at least as long. A verbatim string
+        # can also start with """ (@""" is an escaped quote), so it is not raw.
+        if ($start -ge 0 -and -not $verbatim -and $i + 2 -lt $n -and
+            $chars[$i + 1] -eq '"' -and $chars[$i + 2] -eq '"') {
+            $open = 0
+            while ($i -lt $n -and $chars[$i] -eq '"') { $open++; $i++ }
+            while ($i -lt $n) {
+                if ($chars[$i] -eq '"') {
+                    $close = 0
+                    while ($i + $close -lt $n -and $chars[$i + $close] -eq '"') { $close++ }
+                    if ($close -ge $open) { $i += $close; break }
+                    for ($k = 0; $k -lt $close; $k++) { $chars[$i + $k] = ' ' }
+                    $i += $close
+                    continue
+                }
+                if ($chars[$i] -ne "`n") { $chars[$i] = ' ' }
+                $i++
+            }
+            continue
         }
         if ($start -ge 0) {
             $i++
@@ -210,7 +231,7 @@ foreach ($target in $targets) {
 
         $value = [decimal]-1
         $known = $true
-        $unknown = $false
+        $unknown = $null
         $zeros = New-Object 'System.Collections.Generic.List[object]'
         foreach ($member in $members) {
             $attributes = [regex]::Matches($member, '\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value }
@@ -230,7 +251,7 @@ foreach ($target in $targets) {
                 $value++
             }
             if (-not $known) {
-                $unknown = $true
+                if ($null -eq $unknown) { $unknown = $memberName }
                 continue
             }
             if ($value -eq 0) {
@@ -238,13 +259,13 @@ foreach ($target in $targets) {
             }
         }
 
+        if ($null -ne $unknown) {
+            $violations.Add(
+                "$relative($line): enum ${name}: the lint cannot read the value of $unknown, and it can be 0. " +
+                'Write integer literals, or add an allowlist entry with the reason (rule 17).')
+            continue
+        }
         if ($zeros.Count -eq 0) {
-            if ($unknown) {
-                $violations.Add(
-                    "$relative($line): enum ${name}: no member is a literal 0, and the lint cannot read every value. " +
-                    'Write the sentinel as a literal [Obsolete] None = 0, or add an allowlist entry (rule 17).')
-                continue
-            }
             $violations.Add(
                 "$relative($line): enum $name has no 0 member, so default($name) is an unnamed value. " +
                 'Add an [Obsolete] None = 0 sentinel (rule 17).')

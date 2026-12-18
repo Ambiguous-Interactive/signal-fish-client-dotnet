@@ -100,12 +100,14 @@ namespace X
     internal static class K { internal const int Zero = 0; }
     public enum Named { None = K.Zero, On = 1 }
     public enum Shifted { None = 1, On = 1 << 1 }
+    public enum Hidden { [System.Obsolete("S.")] None = 0, Zero = 1 - 1, On = 1 }
 }
 '@
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo, '-Paths', 'src/unknown.cs')
     Assert-True ($run.ExitCode -ne 0) 'an initializer the lint cannot read fails closed'
-    Assert-OutputContains -Run $run -Pattern 'enum Named: no member is a literal 0' 'a constant sentinel is reported'
-    Assert-OutputContains -Run $run -Pattern 'enum Shifted: no member is a literal 0' 'an expression is reported'
+    Assert-OutputContains -Run $run -Pattern 'enum Named: the lint cannot read the value of None' 'a constant sentinel is reported'
+    Assert-OutputContains -Run $run -Pattern 'enum Shifted: the lint cannot read the value of On' 'an expression is reported'
+    Assert-OutputContains -Run $run -Pattern 'enum Hidden: the lint cannot read the value of Zero' 'an expression after a valid sentinel is reported'
 
     # 7. Enum-like text in comments and strings is not an enum.
     $text = (Join-Path $repo 'src/text.cs') -replace '\\', '/'
@@ -118,6 +120,11 @@ namespace X
     {
         internal const string Sample = "enum Quoted { C }";
         internal const string Verbatim = @"enum ""Q"" { D }";
+        internal const string Leading = @"""enum Lead { E }""";
+        internal const string Raw = """
+            enum Raw { F }
+            """;
+        internal const string Long = """"enum "Long" { G } with """ inside"""";
     }
 }
 '@
@@ -137,7 +144,7 @@ namespace X
     # 9. The full sweep (no -Paths) finds every seeded violation.
     $run = Invoke-Pwsh -ScriptPath $linter -Arguments @('-RepoRoot', $repo)
     Assert-True ($run.ExitCode -ne 0) 'default sweep finds violations'
-    Assert-OutputContains -Run $run -Pattern '11 violation' 'violation count reported'
+    Assert-OutputContains -Run $run -Pattern '12 violation' 'violation count reported'
 
     # 10. A repo under a folder named Temp (Windows %TEMP%) is still
     #     scanned; only Temp folders inside the repo are skipped.
