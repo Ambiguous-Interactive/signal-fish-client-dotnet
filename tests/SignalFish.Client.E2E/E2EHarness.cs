@@ -21,6 +21,8 @@ namespace SignalFish.Client.E2E
     {
         private const string UrlVariable = "SIGNALFISH_E2E_URL";
 
+        private const string GameDataCodecsVariable = "SIGNALFISH_E2E_GAME_DATA_CODECS";
+
         /// <summary>Gets whether a live server was provided.</summary>
         internal static bool IsConfigured
         {
@@ -28,6 +30,18 @@ namespace SignalFish.Client.E2E
             {
                 return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(UrlVariable));
             }
+        }
+
+        /// <summary>
+        /// Gets whether the live server turns on compact game-data frames
+        /// and game-data codecs (<c>SIGNALFISH_E2E_GAME_DATA_CODECS=1</c>,
+        /// set by <c>scripts/run-e2e.ps1 -GameDataCodecs</c>). The codec
+        /// scenarios skip without it, and fail when the server does not
+        /// echo the capabilities.
+        /// </summary>
+        internal static bool GameDataCodecsEnabled
+        {
+            get { return Environment.GetEnvironmentVariable(GameDataCodecsVariable) == "1"; }
         }
 
         /// <summary>Gets the live server's base URL without a trailing slash.</summary>

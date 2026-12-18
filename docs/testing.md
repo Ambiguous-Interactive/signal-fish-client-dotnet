@@ -237,6 +237,20 @@ With Docker available, the script boots a throwaway open-mode server
 (`ghcr.io/ambiguous-interactive/signal-fish-server:latest`, port 3536,
 short liveness timers), waits for it, runs the suite, and removes the
 container. Pass `-ServerUrl ws://localhost:3536` to test a server that is
-already running. CI runs the same suite against a service container
-(`e2e.yml`). The checklist items and their status: [Server
+already running.
+
+The compact-frame and codec scenarios (`GameDataCodecConformanceTests`)
+need server 0.16.3 or later with both protocol switches on. Pass
+`-GameDataCodecs` to run them: a booted container then turns on
+`SIGNAL_FISH__PROTOCOL__ENABLE_COMPACT_GAME_DATA` and
+`SIGNAL_FISH__PROTOCOL__ENABLE_GAME_DATA_CODECS`. Without the switch,
+they skip.
+
+```sh
+pwsh -NoProfile -File scripts/run-e2e.ps1 -GameDataCodecs -Image ghcr.io/ambiguous-interactive/signal-fish-server:0.16.3
+```
+
+CI runs the same suite against a service container (`e2e.yml`) in two
+rows: `latest` with the default switches, and `0.16.3` with both switches
+on and `-GameDataCodecs`. The checklist items and their status: [Server
 Conformance](conformance.md).

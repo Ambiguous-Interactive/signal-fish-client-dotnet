@@ -90,6 +90,20 @@ Checked items are covered by `tests/SignalFish.Client.E2E`
       plus the explicit relay-floor plan) run in the conformance suite
       (M6.6), with the retired-generation plan fence and inbound
       stale-signal suppression ported from the Rust client.
+- [x] **Compact frames and game-data codecs** (#173, #174) —
+      `GameDataCodecConformanceTests`, against server 0.16.3 with
+      `protocol.enable_compact_game_data` and
+      `protocol.enable_game_data_codecs` on. Compact and plain v3
+      MessagePack clients share a room: binary data in every class and
+      text data arrive with the exact payload, and compact recipients keep
+      the class and key. Codec clients negotiate `zstd` and `zstd_stream`
+      and relay snapshots in order with a continuous `seq`, both ways and
+      from the async client too, in less than half of the payload bytes. A
+      member without codecs gets plain frames, and compression starts again
+      after it leaves. A late joiner decodes the stream from its first
+      frame, and a per-tick batch of five inputs is one frame with one
+      `seq`. The fixture runs only with `-GameDataCodecs`; with that switch,
+      a server that does not echo the capabilities fails it.
 - [ ] Reconnect (live): the live-server reconnection drill still lands
       with a later round; the v2-floor procedure is covered by
       golden-driven integration tests.

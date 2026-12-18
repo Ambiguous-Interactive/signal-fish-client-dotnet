@@ -25,11 +25,25 @@ jobs:
   conformance:
     # The client-author checklist (items 1-7) against the real server,
     # exactly as documented for local development (open mode).
+    name: conformance (${{ matrix.server }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest server release with its default protocol switches.
+          - server: latest
+            game-data-codecs: 'false'
+          # The first release with compact frames (server #2049) and
+          # game-data codecs (server #2057), both switches on: the interop
+          # row of #173 and #174. Pinned, so a later release cannot change
+          # what this row proves.
+          - server: '0.16.3'
+            game-data-codecs: 'true'
     services:
       signal-fish:
-        image: ghcr.io/ambiguous-interactive/signal-fish-server:latest
+        image: ghcr.io/ambiguous-interactive/signal-fish-server:${{ matrix.server }}
         env:
           SIGNAL_FISH__SECURITY__ENFORCE_APP_ID_ALLOWLIST: 'false'
           SIGNAL_FISH__SECURITY__REQUIRE_METRICS_AUTH: 'false'
@@ -50,6 +64,9 @@ jobs:
           SIGNAL_FISH__WEBSOCKET__IDLE_TIMEOUT_SECS: '3'
           SIGNAL_FISH__WEBSOCKET__SERVER_PING_INTERVAL_SECS: '0'
           SIGNAL_FISH__WEBSOCKET__SLOW_CONSUMER_TIMEOUT_MS: '2000'
+          # Off on the latest row (the default); on for the codec row.
+          SIGNAL_FISH__PROTOCOL__ENABLE_COMPACT_GAME_DATA: ${{ matrix.game-data-codecs }}
+          SIGNAL_FISH__PROTOCOL__ENABLE_GAME_DATA_CODECS: ${{ matrix.game-data-codecs }}
         ports:
           - 3536:3536
     steps:
@@ -71,7 +88,15 @@ jobs:
 
       - name: Run conformance suite
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/run-e2e.ps1 -ServerUrl ws://localhost:3536
+        env:
+          GAME_DATA_CODECS: ${{ matrix.game-data-codecs }}
+        run: |
+          # The codec row also runs the compact-frame and codec scenarios.
+          $codecArgs = @()
+          if ($env:GAME_DATA_CODECS -eq 'true') {
+            $codecArgs = @('-GameDataCodecs')
+          }
+          pwsh -NoProfile -File scripts/run-e2e.ps1 -ServerUrl ws://localhost:3536 @codecArgs
 
       - name: Upload test results
         # Diagnostics, not the gate: the suite's exit code already decided
@@ -80,6 +105,6 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-results
+          name: e2e-results-${{ matrix.server }}
           path: tests/SignalFish.Client.E2E/TestResults/**/*
           if-no-files-found: ignore
