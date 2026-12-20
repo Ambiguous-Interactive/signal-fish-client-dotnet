@@ -251,6 +251,7 @@ await client.ConnectAsync(endpoint);
 client.SendAuthenticate(new AuthenticateMessage(
     appId: "my-app-id",
     protocolVersion: 3));
+bool joinSent = false;
 
 while (await client.DequeueEventAsync() is { } ev)
 {
@@ -258,7 +259,13 @@ while (await client.DequeueEventAsync() is { } ev)
     {
         case PollEventKind.Authenticated:
             // A join is admitted only after the server accepts the handshake.
-            client.SendJoinRoom(new JoinRoomMessage("my-game", "alice"));
+            // A reconnect round authenticates again: the policy reclaims the seat.
+            if (!joinSent)
+            {
+                joinSent = client.SendJoinRoom(
+                    new JoinRoomMessage("my-game", "alice")).Accepted;
+            }
+
             break;
 
         case PollEventKind.Reconnecting:
