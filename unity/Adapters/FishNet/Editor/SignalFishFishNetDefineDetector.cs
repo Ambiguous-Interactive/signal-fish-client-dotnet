@@ -54,7 +54,11 @@ namespace SignalFish.Client.Adapters.FishNet.Editor
 
         private static bool FishNetIsPresent()
         {
-            if (PackageInfo.FindForAssetPath($"Packages/{FishNetPackageName}") != null)
+            if (
+                UnityEditor.PackageManager.PackageInfo.FindForAssetPath(
+                    $"Packages/{FishNetPackageName}"
+                ) != null
+            )
             {
                 return true;
             }

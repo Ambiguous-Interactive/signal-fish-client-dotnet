@@ -54,7 +54,11 @@ namespace SignalFish.Client.Adapters.Ngo.Editor
 
         private static bool NgoIsPresent()
         {
-            if (PackageInfo.FindForAssetPath($"Packages/{NgoPackageName}") != null)
+            if (
+                UnityEditor.PackageManager.PackageInfo.FindForAssetPath(
+                    $"Packages/{NgoPackageName}"
+                ) != null
+            )
             {
                 return true;
             }

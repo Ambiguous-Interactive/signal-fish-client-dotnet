@@ -23,6 +23,11 @@ specific: pins, roles, and what to watch.
 1. **Pin the environment.** Record the Unity version, the engine SDK
    version, and the package versions. A drill result is only valid
    against its pins; an SDK upgrade re-runs the drill.
+   Then import the package with the SDK absent and again with it
+   present. Each import must compile with no errors in the Console:
+   CI compiles no `UnityEditor` code, so this is the only compile of
+   the define detector. With the SDK present, the define must appear
+   after one editor compile.
 2. **Two-client loopback.** Open the sample scene and drive play mode
    through the scripted MCP pipeline: one instance hosts, a second
    joins. The room runs join → ready → start, and the adapter's wire

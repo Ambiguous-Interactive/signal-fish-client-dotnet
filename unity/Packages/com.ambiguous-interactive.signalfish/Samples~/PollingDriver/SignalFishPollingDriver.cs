@@ -94,7 +94,6 @@ namespace SignalFish.Samples
                 the wire (wrong phase), so surface it and keep polling.
             */
             Admit(client.SendAuthenticate(new AuthenticateMessage(appId: appId)));
-            Admit(client.SendJoinRoom(new JoinRoomMessage(gameName, playerName, RoomCodeOrNull())));
         }
 
         private void Update()
@@ -124,6 +123,14 @@ namespace SignalFish.Samples
         {
             switch (ev.Kind)
             {
+                case PollEventKind.Authenticated:
+                    // A join is admitted only after the server accepts the handshake.
+                    Admit(
+                        client!.SendJoinRoom(
+                            new JoinRoomMessage(gameName, playerName, RoomCodeOrNull())
+                        )
+                    );
+                    break;
                 case PollEventKind.RoomJoined:
                     Debug.Log(
                         $"[SignalFish] joined room {ev.Membership.RoomCode} as {ev.Membership.Role}"
