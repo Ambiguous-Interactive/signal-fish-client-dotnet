@@ -15,6 +15,14 @@
     Pass -ServerUrl to skip the boot and test an already-running server
     (the e2e workflow does this against its service container).
 
+    Pass -BrowserPeer to run the WebRTC driver scenarios
+    (WebRtcDriverConformanceTests): RtcSessionDriver on RTCPeerConnection
+    in headless Chromium. They need Node.js and Playwright with Chromium
+    (npm install --no-save --no-package-lock playwright@<pin>, then
+    npx playwright install chromium) and a server that plans mesh
+    sessions. With the switch, a missing browser fails the run; without
+    it, those scenarios skip.
+
     Pass -GameDataCodecs to run the compact-frame and game-data codec
     scenarios (GameDataCodecConformanceTests). A booted container then
     turns on protocol.enable_compact_game_data and
@@ -53,6 +61,10 @@ param(
     # Run the compact-frame and codec scenarios: the booted container turns
     # both protocol switches on (a -ServerUrl server must have them on).
     [switch]$GameDataCodecs,
+
+    # Run the WebRTC driver scenarios in headless Chromium, and fail when
+    # they cannot run.
+    [switch]$BrowserPeer,
 
     # Additional dotnet test arguments forwarded after the `--` separator
     # (e.g. --filter).
@@ -153,6 +165,10 @@ try {
 
     $env:SIGNALFISH_E2E_URL = $ServerUrl
     $env:SIGNALFISH_E2E_GAME_DATA_CODECS = if ($GameDataCodecs) { '1' } else { $null }
+    $env:SIGNALFISH_E2E_BROWSER_PEER = if ($BrowserPeer) {
+        Join-Path $repoRoot 'tests/SignalFish.Client.E2E/Browser/rtc-port-peer.mjs'
+    } else { $null }
+    $env:SIGNALFISH_E2E_REQUIRE_BROWSER = if ($BrowserPeer) { '1' } else { $null }
     Write-Host "Running the conformance suite against $ServerUrl..."
     # MTP mode: extension/app options travel after `--`. The app knows
     # `--no-banner` (a bare `--nologo` is forwarded to the app and

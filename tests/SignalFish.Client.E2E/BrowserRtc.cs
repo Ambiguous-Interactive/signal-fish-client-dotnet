@@ -30,11 +30,18 @@ namespace SignalFish.Client.E2E
         /// <summary>The path of <c>rtc-port-peer.mjs</c>; relative paths are relative to the repository root.</summary>
         internal const string PeerVariable = "SIGNALFISH_E2E_BROWSER_PEER";
 
+        /// <summary>Set to <c>1</c> to fail, not skip, when <see cref="PeerVariable"/> is missing.</summary>
+        internal const string RequireVariable = "SIGNALFISH_E2E_REQUIRE_BROWSER";
+
         private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
 
         /// <summary>Gets whether a browser peer script was provided.</summary>
         internal static bool IsConfigured =>
             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PeerVariable));
+
+        /// <summary>Gets whether the run requires the browser scenarios.</summary>
+        internal static bool IsRequired =>
+            Environment.GetEnvironmentVariable(RequireVariable) == "1";
 
         /// <summary>Gets the errors the page reported for commands without a result.</summary>
         internal IReadOnlyList<string> Errors => _errors;

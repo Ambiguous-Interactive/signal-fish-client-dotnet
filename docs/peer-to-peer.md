@@ -147,6 +147,10 @@ the editor, but not for WebGL. On WebGL the package has a stand-in:
 sample **Mesh Quick Start** shows the whole loop. The
 [Unity validation runbook](unity-validation.md) lists what a player
 build must still prove: IL2CPP, iOS, and Android are not verified yet.
+CI runs `RtcSessionDriver` and `MeshController` through a server on
+Chromium's libwebrtc, the stack that `com.unity.webrtc` wraps: both
+offer roles, both channels, a channel that closes and opens again, and
+the relay when ICE fails.
 
 ## Writing a driver
 

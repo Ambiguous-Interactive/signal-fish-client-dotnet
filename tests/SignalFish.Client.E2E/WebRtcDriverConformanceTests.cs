@@ -167,6 +167,16 @@ namespace SignalFish.Client.E2E
 
             if (!BrowserRtcHost.IsConfigured)
             {
+                if (BrowserRtcHost.IsRequired)
+                {
+                    Assert.Fail(
+                        BrowserRtcHost.RequireVariable
+                            + " is set, but "
+                            + BrowserRtcHost.PeerVariable
+                            + " is not: the WebRTC driver lane must not skip."
+                    );
+                }
+
                 Assert.Ignore(
                     BrowserRtcHost.PeerVariable
                         + " is not set; the WebRTC driver scenarios need Node.js, Playwright and "
