@@ -185,6 +185,14 @@ specific: pins, roles, and what to watch.
   disconnected on the other. Repeat in an IL2CPP player build and on
   iOS and Android; until then those platforms are unverified. A WebGL
   build compiles, reports `IsSupported` as `false`, and uses the relay.
+- **Covered by CI:** the `webrtc driver (Chromium)` lane of the e2e
+  workflow runs `RtcSessionDriver` under `MeshController` through the
+  server on Chromium's libwebrtc, the stack that `com.unity.webrtc`
+  wraps (`WebRtcDriverConformanceTests`): both offer roles, both
+  channels and their modes, a reliable channel that closes and opens
+  again (from either side, at once, and from both sides at once), and
+  the relay when ICE fails. The drill still proves the Unity bridge:
+  `com.unity.webrtc`'s callbacks and values, IL2CPP, and the platforms.
 
 ### Cross-binding Steam room
 

@@ -108,3 +108,85 @@ jobs:
           name: e2e-results-${{ matrix.server }}
           path: tests/SignalFish.Client.E2E/TestResults/**/*
           if-no-files-found: ignore
+
+  webrtc:
+    # RtcSessionDriver under MeshController through the real server, on
+    # Chromium's libwebrtc (the stack com.unity.webrtc wraps): both offer
+    # roles, both channels and their modes, a reliable channel that closes
+    # and opens again (one side, at once, both sides at once), and the
+    # relay floor when ICE fails (#188). The Unity bridge itself still
+    # needs the drill in docs/unity-validation.md.
+    name: webrtc driver (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_VERSION: '1.62.1'
+    services:
+      signal-fish:
+        image: ghcr.io/ambiguous-interactive/signal-fish-server:latest
+        env:
+          SIGNAL_FISH__SECURITY__ENFORCE_APP_ID_ALLOWLIST: 'false'
+          SIGNAL_FISH__SECURITY__REQUIRE_METRICS_AUTH: 'false'
+          SIGNAL_FISH__RATE_LIMIT__MAX_ROOM_CREATIONS: '100'
+          SIGNAL_FISH__RATE_LIMIT__MAX_JOIN_ATTEMPTS: '100'
+          SIGNAL_FISH__SESSION__DEFAULT_TOPOLOGY: 'mesh'
+          # Both peers run on this runner, so host candidates connect them;
+          # no STUN server keeps the lane off the internet.
+          SIGNAL_FISH__TURN__STUN_URLS: '[]'
+        ports:
+          - 3536:3536
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '.config/dotnet-tools.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install pinned Chromium automation
+        run: |
+          npm install --no-save --no-package-lock "playwright@${PLAYWRIGHT_VERSION}"
+          # The runner image's Google Chrome apt source can be mid-publish,
+          # and `--with-deps` runs `apt-get update`; the deps come only from
+          # Ubuntu's own repos.
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*.list
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              printf 'playwright install failed after %d attempts\n' "${attempt}" >&2
+              exit 1
+            fi
+            printf 'playwright install attempt %d failed; retrying\n' "${attempt}" >&2
+            sleep 20
+          done
+
+      - name: Run the WebRTC driver scenarios
+        shell: pwsh
+        run: |
+          # Called in this shell, not through `pwsh -File`, so the array parses.
+          ./scripts/run-e2e.ps1 -ServerUrl ws://localhost:3536 -BrowserPeer `
+            -DotNetTestArgs @('--filter', 'FullyQualifiedName~WebRtcDriverConformance')
+
+      - name: Upload test results
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-results-webrtc
+          path: tests/SignalFish.Client.E2E/TestResults/**/*
+          if-no-files-found: ignore
