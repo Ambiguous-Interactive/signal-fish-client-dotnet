@@ -23,6 +23,14 @@ specific: pins, roles, and what to watch.
 1. **Pin the environment.** Record the Unity version, the engine SDK
    version, and the package versions. A drill result is only valid
    against its pins; an SDK upgrade re-runs the drill.
+   Then import the package and check that it compiles with no errors
+   in the Console: CI compiles no `UnityEditor` code, so this is the
+   only compile of the define detector. Where the SDK is not a package
+   dependency, import the package once with the SDK absent and once
+   with it present; with the SDK present, the define must appear after
+   one editor compile. The WebRtc package depends on
+   `com.unity.webrtc`, so Package Manager always installs its SDK: it
+   has only the SDK-present import.
 2. **Two-client loopback.** Open the sample scene and drive play mode
    through the scripted MCP pipeline: one instance hosts, a second
    joins. The room runs join → ready → start, and the adapter's wire

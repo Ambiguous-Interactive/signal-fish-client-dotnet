@@ -44,7 +44,11 @@
       6. Detector contract: the adapter's Editor define detector must pin
          the same define string and the same SDK probes (assembly and,
          where one exists, package name) the asmdef pins - the two
-         activation mechanisms can never drift apart.
+         activation mechanisms can never drift apart. The Editor asmdef
+         must keep its engine references (the detector uses UnityEditor),
+         and the detector must name UnityEditor.PackageManager.PackageInfo
+         in full (bare PackageInfo is UnityEditor.PackageInfo, another
+         type). CI compiles no UnityEditor code, so these pins stand in.
       7. Bridge completeness: the bridge file must carry every member of
          the pinned engine surface, route frames through the package's
          pinned shared-wire reference (AdapterWire for a transport
@@ -2442,6 +2446,10 @@ function Invoke-AdapterLint {
                 $violations.Add("Editor/$($Pin.DetectorFile) does not probe '$probe' - the detector and the asmdef must probe the same SDK markers.")
             }
         }
+
+        if ($detectorText -match '(?<![\w.])PackageInfo\s*\.') {
+            $violations.Add("Editor/$($Pin.DetectorFile) names PackageInfo without its namespace - with 'using UnityEditor;' that is UnityEditor.PackageInfo, not the package lookup; write UnityEditor.PackageManager.PackageInfo.")
+        }
     }
 
     $editorAsmdefs = [string[]]@($asmdefPaths | Where-Object { $_ -match '[\\/]Editor[\\/]' })
@@ -2450,6 +2458,10 @@ function Invoke-AdapterLint {
         $json = Get-Content -LiteralPath $asmdef -Raw | ConvertFrom-Json
         if (@(Get-JsonArray -Json $json -Property 'includePlatforms') -contains 'Editor') {
             $editorGated = $true
+        }
+
+        if ((Get-JsonValue -Json $json -Property 'noEngineReferences') -eq $true) {
+            $violations.Add("$([System.IO.Path]::GetFileName($asmdef)) : noEngineReferences is true - the define detector uses UnityEditor, which an assembly without engine references cannot see.")
         }
     }
 

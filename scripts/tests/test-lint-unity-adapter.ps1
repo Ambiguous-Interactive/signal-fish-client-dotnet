@@ -786,7 +786,7 @@ try {
         '    "includePlatforms": ["Editor"],',
         '    "defineConstraints": [],',
         '    "versionDefines": [],',
-        '    "noEngineReferences": true',
+        '    "noEngineReferences": false',
         '}'
     )
     $sampleCs = @(
@@ -1023,6 +1023,29 @@ try {
         Assert-Equal 1 $run.ExitCode "$($pin.Root): ungated editor asmdef fails"
         Write-TestFile -Path $editorAsmdefPath -Content $editorAsmdefJson
     }
+
+    # 20. Editor compile pins: an Editor asmdef without engine references
+    #     fails, and so does a detector that names PackageInfo without
+    #     its namespace; the full name passes.
+    $editorAsmdefPath = Join-Path $repo "$($fishnet.Root)/Editor/Editor.asmdef"
+    Write-TestFile -Path $editorAsmdefPath -Content @($editorAsmdefJson -replace '"noEngineReferences": false', '"noEngineReferences": true')
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'an engine-free editor asmdef fails'
+    Assert-OutputContains $run 'noEngineReferences is true' 'engine-free editor failure names the rule'
+    Write-TestFile -Path $editorAsmdefPath -Content $editorAsmdefJson
+
+    $detectorPath = Join-Path $repo "$($fishnet.Root)/Editor/$($fishnet.DetectorFile)"
+    $lookup = '        private static bool Installed() => PackageInfo.FindForAssetPath("Packages/" + Package) != null;'
+    Write-TestFile -Path $detectorPath -Content @($fishnet.DetectorCs[0..6] + @($lookup) + $fishnet.DetectorCs[7..8])
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'a detector with a bare PackageInfo fails'
+    Assert-OutputContains $run 'without its namespace' 'bare PackageInfo failure names the rule'
+
+    $qualified = $lookup -replace 'PackageInfo\.', 'UnityEditor.PackageManager.PackageInfo.'
+    Write-TestFile -Path $detectorPath -Content @($fishnet.DetectorCs[0..6] + @($qualified) + $fishnet.DetectorCs[7..8])
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 0 $run.ExitCode 'a detector with the full PackageInfo name passes'
+    Write-TestFile -Path $detectorPath -Content $fishnet.DetectorCs
 
     # 13. A package.json sample path that does not exist fails; a
     #     package.json without a samples key passes cleanly (the old

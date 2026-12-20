@@ -99,6 +99,7 @@ The complete shape, mirroring the `PollingDriver` sample shipped with the
 Unity package:
 
 ```csharp
+using System;
 using System.Text;
 using SignalFish.Client.Core;
 using SignalFish.Client.Polling;
@@ -111,7 +112,6 @@ await client.ConnectAsync(new Uri("ws://localhost:8080")); // the sample's
 // editable default; the SDK default endpoint is ws://localhost:3536/v2/ws
 
 client.SendAuthenticate(new AuthenticateMessage(appId: "unity-sample"));
-client.SendJoinRoom(new JoinRoomMessage("sample-game", "player"));
 
 // Once per frame (Unity Update(), Mono game loop, ...):
 client.Poll();
@@ -119,6 +119,10 @@ foreach (PollEvent ev in client.DrainEvents())
 {
     switch (ev.Kind)
     {
+        case PollEventKind.Authenticated:
+            // A join is admitted only after the server accepts the handshake.
+            client.SendJoinRoom(new JoinRoomMessage("sample-game", "player"));
+            break;
         case PollEventKind.RoomJoined:
             Console.WriteLine(
                 $"joined {ev.Membership.RoomCode} as {ev.Membership.Role}");

@@ -55,7 +55,11 @@ namespace SignalFish.Client.Adapters.SteamworksNet.Editor
 
         private static bool SteamworksIsPresent()
         {
-            if (PackageInfo.FindForAssetPath($"Packages/{SteamworksPackageName}") != null)
+            if (
+                UnityEditor.PackageManager.PackageInfo.FindForAssetPath(
+                    $"Packages/{SteamworksPackageName}"
+                ) != null
+            )
             {
                 return true;
             }

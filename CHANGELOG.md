@@ -158,6 +158,18 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Fixed
 
+- The Editor assemblies of the FishNet, Mirror, NGO, PUN2,
+  Steamworks.NET and Facepunch adapter packages now reference the engine,
+  and the FishNet, NGO and Steamworks.NET define detectors name
+  `UnityEditor.PackageManager.PackageInfo` in full. Before, the detectors
+  could not compile in the Unity editor. The adapter lint now refuses both
+  mistakes, because CI compiles no `UnityEditor` code. (#191)
+- The PollingDriver sample and the examples in `docs/polling-client.md` and
+  `docs/examples.md` now send `JoinRoom` after the `Authenticated` event.
+  The client refuses a join before then (`NotAuthenticated`), so the old
+  samples never joined. The host-authority example now starts its event
+  pump after the answers it waits for, and its tick payload compiles.
+  (#191)
 - A `DeliveryReport` that reaches the 1,024 pending-gap bound is no longer
   refused when it completes the tail of a departed sender: the client counts
   the ranges left after that sender retires, so a valid report keeps the

@@ -64,6 +64,8 @@ static async Task<SignalFishClient> ConnectAsync(string name)
         SystemClock.Instance);
     await client.ConnectAsync(SignalFishClientInfo.DefaultServerUri());
     client.SendAuthenticate(new AuthenticateMessage(appId: "my-app-id"));
+    // Joins are admitted only after the server accepts the handshake.
+    await ExpectAsync(client, PollEventKind.Authenticated);
     Console.WriteLine($"{name}: connected");
     return client;
 }
@@ -126,20 +128,7 @@ var client = new SignalFishClient(
     SystemClock.Instance);
 await client.ConnectAsync(SignalFishClientInfo.DefaultServerUri());
 client.SendAuthenticate(new AuthenticateMessage(appId: "my-app-id"));
-
-// A background pump keeps the event queue drained while the main loop sends.
-Task pump = Task.Run(async () =>
-{
-    while (await client.DequeueEventAsync() is { } ev)
-    {
-        if (ev.Kind == PollEventKind.GameData)
-        {
-            Console.WriteLine(
-                $"{ev.GameData.FromPlayer}: "
-                + Encoding.UTF8.GetString(ev.GameData.Payload.Span));
-        }
-    }
-});
+await ExpectAsync(client, PollEventKind.Authenticated);
 
 // Create an authority-enabled room, then claim the seat.
 client.SendJoinRoom(new JoinRoomMessage("my-game", "host", supportsAuthority: true));
@@ -157,12 +146,27 @@ if (!claim.Accepted)
 await ExpectAsync(client, PollEventKind.AuthorityResponse);
 await ExpectAsync(client, PollEventKind.AuthorityChanged);
 
+// From here a background pump keeps the event queue drained while the main
+// loop sends. It starts after the awaited answers: one queue has one reader.
+Task pump = Task.Run(async () =>
+{
+    while (await client.DequeueEventAsync() is { } ev)
+    {
+        if (ev.Kind == PollEventKind.GameData)
+        {
+            Console.WriteLine(
+                $"{ev.GameData.FromPlayer}: "
+                + Encoding.UTF8.GetString(ev.GameData.Payload.Span));
+        }
+    }
+});
+
 // Host tick: authoritative state fans out as reliable game data.
 int tick = 0;
 while (client.IsConnected)
 {
     CommandSend send = await client.SendGameDataReliableAsync(
-        new GameDataMessage(Encoding.UTF8.GetBytes($"""{{"tick":{tick}}}""")));
+        new GameDataMessage(Encoding.UTF8.GetBytes($$"""{"tick":{{tick}}}""")));
     if (!send.Accepted)
     {
         break; // NotConnected: the session ended while waiting for a slot.
@@ -247,12 +251,23 @@ await client.ConnectAsync(endpoint);
 client.SendAuthenticate(new AuthenticateMessage(
     appId: "my-app-id",
     protocolVersion: 3));
-client.SendJoinRoom(new JoinRoomMessage("my-game", "alice"));
+bool joinSent = false;
 
 while (await client.DequeueEventAsync() is { } ev)
 {
     switch (ev.Kind)
     {
+        case PollEventKind.Authenticated:
+            // A join is admitted only after the server accepts the handshake.
+            // A reconnect round authenticates again: the policy reclaims the seat.
+            if (!joinSent)
+            {
+                joinSent = client.SendJoinRoom(
+                    new JoinRoomMessage("my-game", "alice")).Accepted;
+            }
+
+            break;
+
         case PollEventKind.Reconnecting:
             Console.WriteLine(
                 $"attempt {ev.Reconnect.Attempt} in "
@@ -339,7 +354,6 @@ var client = new SignalFishPollingClient(
 await client.ConnectAsync(new Uri("ws://localhost:3536/v2/ws"));
 
 client.SendAuthenticate(new AuthenticateMessage(appId: "my-app-id"));
-client.SendJoinRoom(new JoinRoomMessage("my-game", "player"));
 
 // Once per frame (Unity: Update()). All state stays on this thread.
 while (client.IsConnected)
@@ -349,6 +363,11 @@ while (client.IsConnected)
     {
         switch (ev.Kind)
         {
+            case PollEventKind.Authenticated:
+                // A join is admitted only after the server accepts the handshake.
+                client.SendJoinRoom(new JoinRoomMessage("my-game", "player"));
+                break;
+
             case PollEventKind.RoomJoined:
                 Console.WriteLine($"joined {ev.Membership.RoomCode}");
                 client.SendGameData(new GameDataMessage(

@@ -2,9 +2,11 @@
 
 Import this sample, add the `SignalFishPollingDriver` component to any
 GameObject, set the endpoint, app id, game name, and player name in the
-inspector, and press Play. The component connects, authenticates, and
-joins (or creates) the room, then polls and dispatches client events in
-`Update()` — all on the main thread, with no marshaling.
+inspector, and press Play. The component connects and authenticates, then
+polls and dispatches client events in `Update()`, all on the main thread
+with no marshaling. It joins (or creates) the room when the
+`Authenticated` event arrives, because the client refuses a join before
+then.
 
 What to look at:
 
