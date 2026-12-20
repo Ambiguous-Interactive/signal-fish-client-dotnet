@@ -2,6 +2,7 @@ namespace SignalFish.Client.Tests.Polling
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -11,7 +12,9 @@ namespace SignalFish.Client.Tests.Polling
     using SignalFish.Client.Protocol;
     using SignalFish.Client.Tests.Core;
     using SignalFish.Client.Tests.Transport;
+    using SignalFish.Client.Tests.V3;
     using SignalFish.Client.Transport;
+    using SignalFish.Client.V3;
 
     /// <summary>
     /// Red-green anchors for the M3.4 polling client: one golden frame per
@@ -673,6 +676,84 @@ namespace SignalFish.Client.Tests.Polling
             Assert.That(
                 transport.SentText[^1],
                 Is.EqualTo(GoldenFixtures.ReadFirstLineOfType("v3-client-messages.jsonl", "Signal"))
+            );
+        }
+
+        [Test]
+        public async Task MeshControllerCarriesDriverSignalsAsGoldenWireBytes()
+        {
+            /*
+                The controller over the real client: the golden plan connects
+                the golden peer in its offerer role, the driver's offer,
+                candidate, and first connection edge leave as the golden v3
+                client lines, and the golden inbound answer reaches the driver.
+            */
+            (SignalFishPollingClient client, FakeTransport transport, VirtualClock _) =
+                BuildTimed();
+            await JoinV3Room(client, transport);
+            FakeWebRtcDriver driver = new FakeWebRtcDriver();
+            MeshController mesh = new MeshController(client, driver);
+            Guid bob = new Guid("00000000-0000-0000-0000-00000000000b");
+
+            EnqueueWire(
+                transport,
+                GoldenFixtures.ReadFirstLineOfType("v3-server-messages.jsonl", "SessionPlan")
+            );
+            EnqueueWire(
+                transport,
+                GoldenFixtures.ReadFirstLineOfType("v3-server-messages.jsonl", "Signal")
+            );
+            Assert.That(client.Poll(), Is.EqualTo(2));
+            foreach (PollEvent pollEvent in DrainAll(client))
+            {
+                mesh.Apply(pollEvent);
+            }
+
+            Assert.That(driver.Calls, Does.Contain("Connect(b, " + PlanGeneration + ", True)"));
+            Assert.That(
+                driver.Calls,
+                Does.Contain(
+                    "OnSignal(b, "
+                        + PlanGeneration
+                        + ", Answer, v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\n...)"
+                )
+            );
+
+            driver.Queue(
+                WebRtcDriverEvent.ForSignal(
+                    bob,
+                    PlanGeneration,
+                    PeerSignal.Offer("v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\n...")
+                )
+            );
+            driver.Queue(
+                WebRtcDriverEvent.ForSignal(
+                    bob,
+                    PlanGeneration,
+                    PeerSignal.IceCandidate("candidate:1 1 UDP 2130706431 10.0.0.5 54321 typ host")
+                )
+            );
+            driver.Queue(WebRtcDriverEvent.ForConnected(bob, PlanGeneration));
+            int before = transport.SentText.Count;
+            Assert.That(mesh.TryPoll(out MeshPeerEvent connected), Is.True);
+
+            Assert.That(connected.Kind, Is.EqualTo(MeshPeerEventKind.Connected));
+            Assert.That(
+                transport.SentText.Count - before,
+                Is.EqualTo(3),
+                "offer, candidate, and transport status"
+            );
+            Assert.That(
+                transport.SentText[before],
+                Is.EqualTo(GoldenClientLine("Signal", "\"Offer\""))
+            );
+            Assert.That(
+                transport.SentText[before + 1],
+                Is.EqualTo(GoldenClientLine("Signal", "\"IceCandidate\""))
+            );
+            Assert.That(
+                transport.SentText[before + 2],
+                Is.EqualTo(GoldenClientLine("TransportStatus", "\"connected\": true"))
             );
         }
 
@@ -1543,6 +1624,29 @@ namespace SignalFish.Client.Tests.Polling
                 PlanGeneration,
                 Encoding.UTF8.GetBytes("{\"Offer\": \"v=0\\r\\no=- 0 0 IN IP4 0.0.0.0\\r\\n...\"}")
             );
+        }
+
+        /// <summary>The golden v3 client line of a wire type that contains a marker.</summary>
+        private static string GoldenClientLine(string wireType, string marker)
+        {
+            string prefix = "{\"type\": \"" + wireType + "\"";
+            foreach (
+                string line in File.ReadAllLines(
+                    Path.Combine(GoldenFixtures.GoldenDirectory, "v3-client-messages.jsonl")
+                )
+            )
+            {
+                if (
+                    line.StartsWith(prefix, StringComparison.Ordinal)
+                    && line.Contains(marker, StringComparison.Ordinal)
+                )
+                {
+                    return line;
+                }
+            }
+
+            Assert.Fail("no golden " + wireType + " line contains " + marker);
+            return string.Empty;
         }
 
         private static int CountSentType(IReadOnlyList<string> lines, string wireType)

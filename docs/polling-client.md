@@ -236,6 +236,8 @@ warns).
   peer, `PeerTransportStatus` reports data-path state, and `Signal` relays
   a peer's verbatim WebRTC payload. Signals racing a plan replacement are
   absorbed as a benign relay-ordering race.
+  To turn these events into WebRTC connections, give them to a
+  `MeshController` — see [Peer-to-Peer Data](peer-to-peer.md).
 
 ## Overflow behavior
 

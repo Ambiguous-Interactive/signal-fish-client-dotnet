@@ -28,7 +28,7 @@ namespace SignalFish.Client.Polling
     /// concurrent sends, so back-to-back commands in one loop tick reach
     /// the wire in dispatch order on runtimes with FIFO wake-ups.
     /// </summary>
-    public sealed class SignalFishPollingClient : IAsyncDisposable
+    public sealed class SignalFishPollingClient : IAsyncDisposable, IMeshSignaling
     {
         /// <summary>Gets the derived connection phase.</summary>
         public ConnectionPhase Phase => _machine.Phase;
