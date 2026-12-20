@@ -23,7 +23,8 @@ changes (CI, tests, tooling, docs) are not listed.
   holds ICE candidates until each description is set, opens a
   `reliable` and an `unreliable` data channel per peer (the layout of
   the other Signal Fish SDKs), keeps the offerer's channel when both
-  sides open one at once, and reports a peer disconnected after a
+  sides open one at once, refuses a remote `reliable` channel that is
+  not ordered and reliable, and reports a peer disconnected after a
   connect timeout (10 seconds). `IceCandidateInit` reads and writes the
   candidate JSON.
 - The Unity package `com.ambiguous-interactive.signalfish.webrtc`

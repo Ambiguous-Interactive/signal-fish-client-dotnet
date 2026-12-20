@@ -167,7 +167,9 @@ specific: pins, roles, and what to watch.
   then a third player. Run it once with each player as the offerer
   (the server assigns the role; join order changes it).
 - **Watch:** both data channels open in both offer roles, and the
-  console shows direct ticks; reliable messages arrive in order;
+  console shows direct ticks (the answerer accepting the offerer's
+  `reliable` channel also proves that `com.unity.webrtc` reports an
+  unset retransmission limit as 65535); reliable messages arrive in order;
   closing and opening a channel again (`CloseChannel`, `OpenChannel`)
   reports the peer down and up; with UDP blocked between the players,
   the peer is reported disconnected after the connect timeout and the
