@@ -26,9 +26,7 @@ changes (CI, tests, tooling, docs) are not listed.
   sides open one at once, refuses a remote `reliable` channel that is
   not ordered and reliable, and reports a peer disconnected after a
   connect timeout (10 seconds). `IceCandidateInit` reads and writes the
-  candidate JSON. The e2e workflow runs it under `MeshController`
-  through the server on Chromium's libwebrtc, the stack that
-  `com.unity.webrtc` wraps (`scripts/run-e2e.ps1 -BrowserPeer`).
+  candidate JSON.
 - The Unity package `com.ambiguous-interactive.signalfish.webrtc`
   connects `RtcSessionDriver` to `com.unity.webrtc` 3.0 (Unity 6). On
   WebGL, where `com.unity.webrtc` does not build,
