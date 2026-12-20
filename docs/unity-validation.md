@@ -158,6 +158,26 @@ specific: pins, roles, and what to watch.
   registry growth on re-hosting in the same process; and the
   cross-binding drill below.
 
+### WebRTC driver (#188)
+
+- **Pins:** Unity 6000.0 or later, `com.unity.webrtc` 3.0.0,
+  `com.ambiguous-interactive.signalfish.webrtc`, a Signal Fish server
+  that plans mesh sessions (0.17.0 or later).
+- **Roles:** two players with the Mesh Quick Start sample in one room;
+  then a third player. Run it once with each player as the offerer
+  (the server assigns the role; join order changes it).
+- **Watch:** both data channels open in both offer roles, and the
+  console shows direct ticks (the answerer accepting the offerer's
+  `reliable` channel also proves that `com.unity.webrtc` reports an
+  unset retransmission limit as 65535); reliable messages arrive in order;
+  closing and opening a channel again (`CloseChannel`, `OpenChannel`)
+  reports the peer down and up; with UDP blocked between the players,
+  the peer is reported disconnected after the connect timeout and the
+  ticks arrive through the relay; quitting one player reports the peer
+  disconnected on the other. Repeat in an IL2CPP player build and on
+  iOS and Android; until then those platforms are unverified. A WebGL
+  build compiles, reports `IsSupported` as `false`, and uses the relay.
+
 ### Cross-binding Steam room
 
 Both Steamworks halves ship byte-identical lane keys, so one

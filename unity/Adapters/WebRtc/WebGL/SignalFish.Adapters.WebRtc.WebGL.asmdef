@@ -1,0 +1,14 @@
+{
+    "name": "SignalFish.Adapters.WebRtc.WebGL",
+    "rootNamespace": "SignalFish.Client.Adapters.WebRtc",
+    "references": ["SignalFish.Client"],
+    "includePlatforms": ["WebGL"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

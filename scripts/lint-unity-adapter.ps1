@@ -64,7 +64,7 @@
          failure by design.
 
 .PARAMETER Adapter
-    One package name (Core, FishNet, Mirror, Ngo, Pun2, Fusion, SteamworksNet, Facepunch), or omit to lint all.
+    One package name (Core, FishNet, Mirror, Ngo, Pun2, Fusion, SteamworksNet, Facepunch, WebRtc), or omit to lint all.
 
 .PARAMETER RepoRoot
     Repository root. Defaults to the parent of the scripts directory.
@@ -78,7 +78,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Core', 'FishNet', 'Mirror', 'Ngo', 'Pun2', 'Fusion', 'SteamworksNet', 'Facepunch')]
+    [ValidateSet('Core', 'FishNet', 'Mirror', 'Ngo', 'Pun2', 'Fusion', 'SteamworksNet', 'Facepunch', 'WebRtc')]
     [string]$Adapter,
     [string]$RepoRoot,
     [switch]$NoBuild,
@@ -1297,6 +1297,188 @@ namespace Steamworks
 }
 '@
 
+# Shape stubs for the WebRtc bridge compile lane: the com.unity.webrtc
+# 3.0.0 surface the session port touches, copied from the package source
+# (Runtime/Scripts: RTCPeerConnection.cs, RTCDataChannel.cs,
+# RTCIceCandidate.cs, WebRTC.cs, WebRTC.AsyncOperation.cs). Unity's
+# assemblies carry no nullable annotations, so the stubs are oblivious.
+$webRtcBridgeStubs = @'
+// Shape stubs (UnityEngine / Unity.WebRTC surface the session port
+// touches). The engine SDK is never vendored or referenced in CI.
+#nullable disable
+namespace UnityEngine
+{
+    public abstract class CustomYieldInstruction
+    {
+        public abstract bool keepWaiting { get; }
+    }
+}
+
+namespace Unity.WebRTC
+{
+    using System;
+
+    public delegate void DelegateOnIceCandidate(RTCIceCandidate candidate);
+    public delegate void DelegateOnConnectionStateChange(RTCPeerConnectionState state);
+    public delegate void DelegateOnDataChannel(RTCDataChannel channel);
+    public delegate void DelegateOnOpen();
+    public delegate void DelegateOnClose();
+    public delegate void DelegateOnMessage(byte[] bytes);
+
+    public enum RTCPeerConnectionState : int
+    {
+        New = 0,
+        Connecting = 1,
+        Connected = 2,
+        Disconnected = 3,
+        Failed = 4,
+        Closed = 5
+    }
+
+    public enum RTCSdpType
+    {
+        Offer,
+        Pranswer,
+        Answer,
+        Rollback
+    }
+
+    public enum RTCDataChannelState
+    {
+        Connecting,
+        Open,
+        Closing,
+        Closed
+    }
+
+    public enum RTCIceCredentialType
+    {
+        Password,
+        OAuth
+    }
+
+    public enum RTCErrorType
+    {
+        None,
+        UnsupportedOperation,
+        UnsupportedParameter,
+        InvalidParameter,
+        InvalidRange,
+        SyntaxError,
+        InvalidState,
+        InvalidModification
+    }
+
+    public struct RTCError
+    {
+        public RTCErrorType errorType;
+        public string message;
+    }
+
+    public struct RTCIceServer
+    {
+        public string credential;
+        public RTCIceCredentialType credentialType;
+        public string[] urls;
+        public string username;
+    }
+
+    public struct RTCConfiguration
+    {
+        public RTCIceServer[] iceServers;
+        public int? iceCandidatePoolSize;
+    }
+
+    public struct RTCSessionDescription
+    {
+        public RTCSdpType type;
+        public string sdp;
+    }
+
+    public class RTCIceCandidateInit
+    {
+        public string candidate;
+        public string sdpMid;
+        public int? sdpMLineIndex;
+    }
+
+    public class RTCIceCandidate : IDisposable
+    {
+        public RTCIceCandidate(RTCIceCandidateInit candidateInfo = null) { }
+        public string Candidate => null;
+        public string SdpMid => null;
+        public int? SdpMLineIndex => null;
+        public string UserNameFragment => null;
+        public void Dispose() { }
+    }
+
+    public class RTCDataChannelInit
+    {
+        public bool? ordered;
+        public int? maxPacketLifeTime;
+        public int? maxRetransmits;
+        public string protocol;
+        public bool? negotiated;
+        public int? id;
+    }
+
+    public class RefCountedObject : IDisposable
+    {
+        public virtual void Dispose() { }
+    }
+
+    public class RTCDataChannel : RefCountedObject
+    {
+        public DelegateOnMessage OnMessage { get; set; }
+        public DelegateOnOpen OnOpen { get; set; }
+        public DelegateOnClose OnClose { get; set; }
+        public string Label => null;
+        public bool Ordered => true;
+        public ushort MaxRetransmits => 0;
+        public ushort MaxRetransmitTime => 0;
+        public RTCDataChannelState ReadyState => RTCDataChannelState.Connecting;
+        public override void Dispose() { }
+        public void Send(string msg) { }
+        public void Send(byte[] msg) { }
+        public void Close() { }
+    }
+
+    public class AsyncOperationBase : UnityEngine.CustomYieldInstruction
+    {
+        public RTCError Error { get; internal set; }
+        public bool IsError { get; internal set; }
+        public bool IsDone { get; internal set; }
+        public override bool keepWaiting => !IsDone;
+    }
+
+    public class RTCSessionDescriptionAsyncOperation : AsyncOperationBase
+    {
+        public RTCSessionDescription Desc { get; internal set; }
+    }
+
+    public class RTCSetSessionDescriptionAsyncOperation : AsyncOperationBase
+    {
+    }
+
+    public class RTCPeerConnection : IDisposable
+    {
+        public RTCPeerConnection() { }
+        public RTCPeerConnection(ref RTCConfiguration configuration) { }
+        public DelegateOnIceCandidate OnIceCandidate { get; set; }
+        public DelegateOnDataChannel OnDataChannel { get; set; }
+        public DelegateOnConnectionStateChange OnConnectionStateChange { get; set; }
+        public RTCSessionDescriptionAsyncOperation CreateOffer() => null;
+        public RTCSessionDescriptionAsyncOperation CreateAnswer() => null;
+        public RTCSetSessionDescriptionAsyncOperation SetLocalDescription(ref RTCSessionDescription desc) => null;
+        public RTCSetSessionDescriptionAsyncOperation SetRemoteDescription(ref RTCSessionDescription desc) => null;
+        public bool AddIceCandidate(RTCIceCandidate candidate) => false;
+        public RTCDataChannel CreateDataChannel(string label, RTCDataChannelInit options = null) => null;
+        public void Close() { }
+        public void Dispose() { }
+    }
+}
+'@
+
 $adapters = @{
     FishNet = @{
         Root = 'unity/Adapters/FishNet'
@@ -1612,6 +1794,76 @@ $adapters = @{
             'NetConnectionEnd.App_Min'
         )
     }
+    WebRtc = @{
+        Root = 'unity/Adapters/WebRtc'
+        Define = 'SIGNALFISH_WEBRTC'
+        SdkNamespace = 'Unity.WebRTC'
+        SdkReferencePattern = '(^|[^\w.])(Unity\.WebRTC|RTC(PeerConnection|DataChannel|IceCandidate|SessionDescription|Configuration|IceServer)\b)'
+        SdkReference = 'Unity.WebRTC'
+
+        # The package is a WebRTC driver port, not an engine transport
+        # bridge: it frames nothing, so the shared adapter core (wire,
+        # router, receive rules) is not its wire. Its wire is the SDK's
+        # session port, which owns the offer/answer steps and the
+        # channel layout; the bridge only adapts com.unity.webrtc to it.
+        CoreReference = $null
+        CorePackage = $null
+        WirePin = 'IRtcSessionFactory'
+        ChannelPin = $null
+        PackagePin = 'com.unity.webrtc'
+        PackageExpression = '3.0.0'
+
+        # Unity.WebRTC builds only for these platforms (its own asmdef);
+        # the bridge assembly must not be compiled anywhere else.
+        IncludePlatforms = @(
+            'Android',
+            'Editor',
+            'iOS',
+            'LinuxStandalone64',
+            'macOSStandalone',
+            'WindowsStandalone64'
+        )
+        Fallback = @{
+            File = 'WebGL/SignalFishUnityWebRtc.WebGL.cs'
+            Asmdef = 'WebGL/SignalFish.Adapters.WebRtc.WebGL.asmdef'
+            Platform = 'WebGL'
+            Members = @(
+                'namespace SignalFish.Client.Adapters.WebRtc',
+                'public static class SignalFishUnityWebRtc',
+                'public static bool IsSupported',
+                'public static RtcSessionDriver CreateDriver()',
+                'public static RtcSessionDriver CreateDriver(TimeSpan connectTimeout)'
+            )
+        }
+        BridgeFile = 'SignalFishUnityWebRtc.cs'
+        BridgeCompile = $true
+        BridgeStubs = $webRtcBridgeStubs
+        DetectorFile = 'SignalFishWebRtcDefineDetector.cs'
+        DetectorProbes = @('"Unity.WebRTC"', '"com.unity.webrtc"')
+        PinnedMembers = @(
+            'new RTCPeerConnection(ref configuration)',
+            'OnIceCandidate',
+            'OnDataChannel',
+            'OnConnectionStateChange',
+            'RTCPeerConnectionState.Failed',
+            'CreateOffer',
+            'CreateAnswer',
+            'SetLocalDescription',
+            'SetRemoteDescription',
+            'AddIceCandidate',
+            'CreateDataChannel',
+            'maxRetransmits',
+            'ordered',
+            'MaxRetransmitTime',
+            'OnOpen',
+            'OnClose',
+            'OnMessage',
+            'RTCDataChannelState.Open',
+            'IsDone',
+            'IsError',
+            'credentialType'
+        )
+    }
 }
 
 function Get-RelativePath([string]$Base, [string]$Path) {
@@ -1776,7 +2028,8 @@ function Invoke-BridgeCompile {
         [hashtable]$Pin,
         [string]$Base,
         [string[]]$SourcePaths,
-        [string]$Stubs
+        [string]$Stubs,
+        [string]$Subject
     )
 
     # Type-checks an engine-gated bridge against a shape stub of the
@@ -1834,7 +2087,8 @@ function Invoke-BridgeCompile {
             foreach ($line in @($buildOutput | Select-Object -Last 20)) {
                 Write-Host "    $line"
             }
-            return "$($Pin.BridgeFile) failed to compile against the $($Pin.SdkNamespace) shape stub (netstandard2.1, C# 9, nullable, warnings as errors, $($Pin.Define) defined) - a type error in engine-gated code is invisible to every other compiler in this repo."
+            $what = if ($Subject) { $Subject } else { $Pin.BridgeFile }
+            return "$what failed to compile against the $($Pin.SdkNamespace) shape stub (netstandard2.1, C# 9, nullable, warnings as errors, $($Pin.Define) defined) - a type error in engine-gated code is invisible to every other compiler in this repo."
         }
 
         return $null
@@ -2076,11 +2330,20 @@ function Invoke-AdapterLint {
                 }
             }
 
-            if (@(Get-JsonArray -Json $json -Property 'references') -notcontains $Pin.CoreReference) {
+            if ($null -ne $Pin.CoreReference -and
+                @(Get-JsonArray -Json $json -Property 'references') -notcontains $Pin.CoreReference) {
                 $violations.Add(
                     "$([System.IO.Path]::GetFileName($asmdef)) : does not reference $($Pin.CoreReference) - the shared core is the adapter's wire, router, and receive rules.")
             }
 
+            if ($null -ne $Pin['IncludePlatforms']) {
+                $platforms = @(@(Get-JsonArray -Json $json -Property 'includePlatforms') | Sort-Object)
+                $pinnedPlatforms = @(@($Pin['IncludePlatforms']) | Sort-Object)
+                if (($platforms -join ',') -ne ($pinnedPlatforms -join ',')) {
+                    $violations.Add(
+                        "$([System.IO.Path]::GetFileName($asmdef)) : includePlatforms must be the platforms $($Pin.SdkReference) builds for ($($pinnedPlatforms -join ', ')) - on any other platform the $($Pin.SdkReference) reference dangles.")
+                }
+            }
             if ($null -eq $Pin.PackagePin -and @(Get-JsonArray -Json $json -Property 'versionDefines').Count -gt 0) {
                 $violations.Add(
                     "$([System.IO.Path]::GetFileName($asmdef)) : carries versionDefines, but $($Pin.SdkNamespace) ships as an asset with no UPM package - the editor define detector owns $($Pin.Define), and a package pin would be a lie.")
@@ -2114,9 +2377,51 @@ function Invoke-AdapterLint {
             $dependencyNames = @($dependencies.PSObject.Properties | ForEach-Object { $_.Name })
         }
 
-        if ($dependencyNames -notcontains $Pin.CorePackage) {
+        if ($null -ne $Pin.CorePackage -and $dependencyNames -notcontains $Pin.CorePackage) {
             $violations.Add(
                 "package.json : does not depend on $($Pin.CorePackage) - the asmdef's core reference dangles for consumers without the package.")
+        }
+    }
+
+    # 3b. Platform fallback: where the SDK does not build (WebRtc: WebGL),
+    #     a stand-in with the bridge's public entry points keeps game code
+    #     compiling and answers that the platform is unsupported. Both
+    #     files must declare every pinned entry point, the stand-in must
+    #     not touch the SDK, and its asmdef builds for that platform only.
+    if ($null -ne $Pin['Fallback']) {
+        $fallback = $Pin['Fallback']
+        $fallbackPath = Join-Path $adapterRoot $fallback.File
+        $fallbackAsmdefPath = Join-Path $adapterRoot $fallback.Asmdef
+        if (-not (Test-Path -LiteralPath $fallbackPath)) {
+            $violations.Add("$($fallback.File) is missing - $($fallback.Platform) game code that names the bridge would not compile.")
+        }
+        else {
+            $fallbackText = [System.IO.File]::ReadAllText($fallbackPath)
+            $bridgeEntryText = if ($bridgeFiles.Count -gt 0) { [System.IO.File]::ReadAllText($bridgeFiles[0]) } else { '' }
+            foreach ($member in $fallback.Members) {
+                if ($fallbackText -notmatch [regex]::Escape($member)) {
+                    $violations.Add("$($fallback.File) : does not declare '$member' - $($fallback.Platform) game code that uses the bridge entry point would not compile.")
+                }
+                if ($bridgeEntryText -notmatch [regex]::Escape($member)) {
+                    $violations.Add("$($Pin.BridgeFile) : does not declare the fallback entry point '$member' - the two public surfaces must match.")
+                }
+            }
+            if ($fallbackText -cmatch $Pin.SdkReferencePattern) {
+                $violations.Add("$($fallback.File) : references $($Pin.SdkNamespace) types - the fallback compiles where the SDK does not.")
+            }
+        }
+        if (-not (Test-Path -LiteralPath $fallbackAsmdefPath)) {
+            $violations.Add("$($fallback.Asmdef) is missing - the fallback would compile on every platform.")
+        }
+        else {
+            $fallbackJson = Get-Content -LiteralPath $fallbackAsmdefPath -Raw | ConvertFrom-Json
+            $fallbackPlatforms = @(Get-JsonArray -Json $fallbackJson -Property 'includePlatforms')
+            if (($fallbackPlatforms -join ',') -ne $fallback.Platform) {
+                $violations.Add("$($fallback.Asmdef) : includePlatforms must be exactly $($fallback.Platform) - elsewhere the fallback collides with the bridge.")
+            }
+            if (@(Get-JsonArray -Json $fallbackJson -Property 'references') -contains $Pin.SdkReference) {
+                $violations.Add("$($fallback.Asmdef) : references $($Pin.SdkReference), which does not build for $($fallback.Platform).")
+            }
         }
     }
 
@@ -2186,6 +2491,23 @@ function Invoke-AdapterLint {
             -Stubs $Pin['BridgeStubs']
         if ($null -ne $failure) {
             $violations.Add($failure)
+        }
+    }
+
+    # 7. Fallback compile: the stand-in compiles alone against the SDK
+    #    client, with no engine stub - as its platform compiles it.
+    if (-not $SkipBuild -and $null -ne $Pin['Fallback']) {
+        $fallbackPath = Join-Path $adapterRoot $Pin['Fallback'].File
+        if (Test-Path -LiteralPath $fallbackPath) {
+            $failure = Invoke-BridgeCompile `
+                -Pin $Pin `
+                -Base $RepoRoot `
+                -SourcePaths @($fallbackPath) `
+                -Stubs '' `
+                -Subject $Pin['Fallback'].File
+            if ($null -ne $failure) {
+                $violations.Add($failure)
+            }
         }
     }
 

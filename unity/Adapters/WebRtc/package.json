@@ -1,0 +1,25 @@
+{
+    "name": "com.ambiguous-interactive.signalfish.webrtc",
+    "version": "0.1.0",
+    "displayName": "Signal Fish WebRTC Driver",
+    "description": "Direct peer-to-peer data channels for Signal Fish mesh rooms on com.unity.webrtc. The SDK's RtcSessionDriver runs the offer and answer steps; this package connects it to RTCPeerConnection and RTCDataChannel. Each peer gets an ordered reliable channel and an unordered unreliable channel, and a peer that cannot connect directly falls back to the server relay. Not available on WebGL, where com.unity.webrtc does not build: SignalFishUnityWebRtc.IsSupported is false there. Requires Unity 6 and com.ambiguous-interactive.signalfish.",
+    "unity": "6000.0",
+    "license": "MIT",
+    "documentationUrl": "https://ambiguous-interactive.github.io/signal-fish-client-dotnet/peer-to-peer/",
+    "licensesUrl": "https://github.com/Ambiguous-Interactive/signal-fish-client-dotnet/blob/main/LICENSE",
+    "author": {
+        "name": "Ambiguous Interactive",
+        "url": "https://github.com/Ambiguous-Interactive"
+    },
+    "dependencies": {
+        "com.ambiguous-interactive.signalfish": "0.1.0",
+        "com.unity.webrtc": "3.0.0"
+    },
+    "samples": [
+        {
+            "displayName": "Mesh Quick Start",
+            "description": "A MonoBehaviour that joins a room with mesh support, sends a tick to each peer on its direct data channel, and falls back to the server relay when no direct path is open.",
+            "path": "Samples~/MeshQuickStart"
+        }
+    ]
+}

@@ -216,8 +216,8 @@ try {
         if (Test-Path -LiteralPath $realDist) {
             $tarballs = @(Get-ChildItem -LiteralPath $realDist -File -Filter '*.tgz')
         }
-        Assert-Equal 9 $tarballs.Count 'every fleet package is packed'
-        Assert-Equal 9 @(Get-ChildItem -LiteralPath $realDist -File -Filter "*-$realVersion.tgz").Count 'every tarball carries the fleet version'
+        Assert-Equal 10 $tarballs.Count 'every fleet package is packed'
+        Assert-Equal 10 @(Get-ChildItem -LiteralPath $realDist -File -Filter "*-$realVersion.tgz").Count 'every tarball carries the fleet version'
         $fleetNames = @(
             'com.ambiguous-interactive.signalfish',
             'com.ambiguous-interactive.signalfish.adapters.core',
@@ -227,7 +227,8 @@ try {
             'com.ambiguous-interactive.signalfish.adapters.pun2',
             'com.ambiguous-interactive.signalfish.adapters.steamworksnet',
             'com.ambiguous-interactive.signalfish.transport.fishnet',
-            'com.ambiguous-interactive.signalfish.transport.mirror'
+            'com.ambiguous-interactive.signalfish.transport.mirror',
+            'com.ambiguous-interactive.signalfish.webrtc'
         )
         foreach ($name in $fleetNames) {
             $tarball = Join-Path $realDist "$name-$realVersion.tgz"

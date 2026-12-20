@@ -1,6 +1,6 @@
 # Auto-release pipeline for signal-fish-client-dotnet
 #
-# Tag-driven only (v*): packs the library and the nine Unity UPM
+# Tag-driven only (v*): packs the library and the ten Unity UPM
 # packages, publishes to GitHub Packages (always), nuget.org (when the
 # NUGET_API_KEY secret is populated) and the npm registry (when the
 # NPM_TOKEN secret is populated — the UPM tarballs ARE npm packages,

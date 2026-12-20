@@ -672,6 +672,114 @@ try {
         DetectorProbe = 'Facepunch.Steamworks.Win64'
     }
 
+    $webRtcPlatforms = '["Android", "Editor", "iOS", "LinuxStandalone64", "macOSStandalone", "WindowsStandalone64"]'
+    $webRtc = @{
+        Root = 'unity/Adapters/WebRtc'
+        Define = 'SIGNALFISH_WEBRTC'
+        LocalCoreCs = $null
+        ChannelPin = $null
+        BridgeCs = @(
+            '#if SIGNALFISH_WEBRTC',
+            'namespace SignalFish.Client.Adapters.WebRtc',
+            '{',
+            '    using System;',
+            '    using SignalFish.Client.V3;',
+            '    using Unity.WebRTC;',
+            '    public static class SignalFishUnityWebRtc',
+            '    {',
+            '        public static bool IsSupported => true;',
+            '        public static RtcSessionDriver CreateDriver() => throw null!;',
+            '        public static RtcSessionDriver CreateDriver(TimeSpan connectTimeout) => throw null!;',
+            '    }',
+            '    public sealed class Factory : IRtcSessionFactory',
+            '    {',
+            '        public void Touch(RTCConfiguration configuration, RTCDataChannel channel, RTCIceServer server)',
+            '        {',
+            '            var connection = new RTCPeerConnection(ref configuration);',
+            '            connection.OnIceCandidate = null;',
+            '            connection.OnDataChannel = null;',
+            '            connection.OnConnectionStateChange = state => _ = state == RTCPeerConnectionState.Failed;',
+            '            _ = connection.CreateOffer().IsDone;',
+            '            _ = connection.CreateAnswer().IsError;',
+            '            var description = default(RTCSessionDescription);',
+            '            _ = connection.SetLocalDescription(ref description);',
+            '            _ = connection.SetRemoteDescription(ref description);',
+            '            _ = connection.AddIceCandidate(null!);',
+            '            _ = connection.CreateDataChannel("reliable", new RTCDataChannelInit { ordered = true, maxRetransmits = 0 });',
+            '            channel.OnOpen = null;',
+            '            channel.OnClose = null;',
+            '            channel.OnMessage = null;',
+            '            _ = channel.ReadyState == RTCDataChannelState.Open;',
+            '            _ = channel.Ordered && channel.MaxRetransmits == channel.MaxRetransmitTime;',
+            '            server.credentialType = RTCIceCredentialType.Password;',
+            '        }',
+            '    }',
+            '}',
+            '#endif'
+        )
+        AsmdefJson = @(
+            '{',
+            '    "name": "SignalFish.Adapters.WebRtc",',
+            '    "references": ["SignalFish.Client", "Unity.WebRTC"],',
+            "    ""includePlatforms"": $webRtcPlatforms,",
+            '    "defineConstraints": ["SIGNALFISH_WEBRTC"],',
+            '    "versionDefines": [{ "name": "com.unity.webrtc", "expression": "3.0.0", "define": "SIGNALFISH_WEBRTC" }],',
+            '    "noEngineReferences": false',
+            '}'
+        )
+        DetectorCs = @(
+            'namespace SignalFish.Client.Adapters.WebRtc.Editor',
+            '{',
+            '    internal static class SignalFishWebRtcDefineDetector',
+            '    {',
+            '        private const string Define = "SIGNALFISH_WEBRTC";',
+            '        private const string WebRtcAssemblyName = "Unity.WebRTC";',
+            '        private const string WebRtcPackageName = "com.unity.webrtc";',
+            '    }',
+            '}'
+        )
+        PackageJson = @(
+            '{',
+            '    "name": "com.test.webrtc",',
+            '    "dependencies": {',
+            '        "com.ambiguous-interactive.signalfish": "0.1.0",',
+            '        "com.unity.webrtc": "3.0.0"',
+            '    },',
+            '    "samples": [',
+            '        { "displayName": "Sample", "path": "Samples~/Sample" }',
+            '    ]',
+            '}'
+        )
+        FallbackCs = @(
+            'namespace SignalFish.Client.Adapters.WebRtc',
+            '{',
+            '    using System;',
+            '    using SignalFish.Client.V3;',
+            '    public static class SignalFishUnityWebRtc',
+            '    {',
+            '        public static bool IsSupported => false;',
+            '        public static RtcSessionDriver CreateDriver() => throw new PlatformNotSupportedException();',
+            '        public static RtcSessionDriver CreateDriver(TimeSpan connectTimeout) => throw new PlatformNotSupportedException();',
+            '    }',
+            '}'
+        )
+        FallbackAsmdefJson = @(
+            '{',
+            '    "name": "SignalFish.Adapters.WebRtc.WebGL",',
+            '    "references": ["SignalFish.Client"],',
+            '    "includePlatforms": ["WebGL"],',
+            '    "noEngineReferences": true',
+            '}'
+        )
+        DetectorFile = 'SignalFishWebRtcDefineDetector.cs'
+        BridgeFile = 'SignalFishUnityWebRtc.cs'
+        VendorNamespace = 'Unity.WebRTC'
+        MemberProbe = 'CreateDataChannel'
+        WireFilter = 'IRtcSessionFactory'
+        WireName = 'IRtcSessionFactory'
+        DetectorProbe = 'com.unity.webrtc'
+    }
+
     $editorAsmdefJson = @(
         '{',
         '    "name": "Adapter.Editor",',
@@ -720,7 +828,12 @@ try {
         Write-TestFile -Path (Join-Path $root "Editor/$($Pin.DetectorFile)") -Content $Pin.DetectorCs
         Write-TestFile -Path (Join-Path $root 'Editor/Editor.asmdef') -Content $editorAsmdefJson
         Write-TestFile -Path (Join-Path $root 'Samples~/Sample/Sample.cs') -Content $sampleCs
-        Write-TestFile -Path (Join-Path $root 'package.json') -Content $packageJson
+        $package = if ($null -ne $Pin['PackageJson']) { $Pin['PackageJson'] } else { $packageJson }
+        Write-TestFile -Path (Join-Path $root 'package.json') -Content $package
+        if ($null -ne $Pin['FallbackCs']) {
+            Write-TestFile -Path (Join-Path $root 'WebGL/SignalFishUnityWebRtc.WebGL.cs') -Content $Pin.FallbackCs
+            Write-TestFile -Path (Join-Path $root 'WebGL/SignalFish.Adapters.WebRtc.WebGL.asmdef') -Content $Pin.FallbackAsmdefJson
+        }
     }
 
     Write-CoreFixture
@@ -731,6 +844,7 @@ try {
     Write-AdapterFixture -Pin $fusion
     Write-AdapterFixture -Pin $steamworksNet
     Write-AdapterFixture -Pin $facepunch
+    Write-AdapterFixture -Pin $webRtc
 
     # 1. Well-formed packages pass the static lane (-NoBuild; the compile
     #    lane is CI's job and the real repo exercises it).
@@ -744,7 +858,7 @@ try {
     Assert-Equal 0 $run.ExitCode 'core-only run passes'
 
     # 3. An SDK reference without the define guard fails (all shapes).
-    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch)) {
+    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch, $webRtc)) {
         $bridgePath = Join-Path $repo "$($pin.Root)/Runtime/Engine/$($pin.BridgeFile)"
         $unguarded = @($pin.BridgeCs | Where-Object { $_ -notmatch '^#if SIGNALFISH_' -and $_ -ne '#endif' })
         Write-TestFile -Path $bridgePath -Content $unguarded
@@ -755,7 +869,7 @@ try {
     }
 
     # 4. Vendoring the SDK (namespace <SDK>) always fails.
-    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch)) {
+    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch, $webRtc)) {
         $bridgePath = Join-Path $repo "$($pin.Root)/Runtime/Engine/$($pin.BridgeFile)"
         $vendorCs = @(
             "namespace $($pin.VendorNamespace)",
@@ -771,7 +885,7 @@ try {
     }
 
     # 5. A dropped pinned engine member fails.
-    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch)) {
+    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch, $webRtc)) {
         $bridgePath = Join-Path $repo "$($pin.Root)/Runtime/Engine/$($pin.BridgeFile)"
         $probe = $pin.MemberProbe
         $missingMemberCs = @($pin.BridgeCs | Where-Object { $_ -notmatch $probe })
@@ -784,7 +898,7 @@ try {
 
     # 6. A bridge that forks the shared wire fails; a transport bridge
     #    that drops the engine channel pin fails.
-    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch)) {
+    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch, $webRtc)) {
         $bridgePath = Join-Path $repo "$($pin.Root)/Runtime/Engine/$($pin.BridgeFile)"
         $forkedCs = @($pin.BridgeCs | Where-Object { $_ -notmatch $pin.WireFilter })
         Write-TestFile -Path $bridgePath -Content $forkedCs
@@ -879,7 +993,7 @@ try {
 
     # 12. The detector contract: missing file, missing define string,
     #     missing probe, and an ungated editor assembly all fail.
-    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch)) {
+    foreach ($pin in @($fishnet, $mirror, $ngo, $pun2, $fusion, $steamworksNet, $facepunch, $webRtc)) {
         $detectorPath = Join-Path $repo "Editor/$($pin.DetectorFile)".Replace('Editor/', "$($pin.Root)/Editor/")
         $expectedProbe = $pin.DetectorProbe
 
@@ -980,6 +1094,57 @@ try {
     Assert-Equal 1 $run.ExitCode 'negated define condition is not a guard'
     Assert-OutputContains $run 'SIGNALFISH_FISHNET' 'negated-guard failure names the define'
     Write-TestFile -Path $bridgePath -Content $fishnet.BridgeCs
+
+    # 18. WebRtc platform pin: the bridge asmdef must build exactly where
+    #     Unity.WebRTC builds; adding WebGL dangles the reference.
+    $asmdefPath = Join-Path $repo "$($webRtc.Root)/Runtime/Adapter.asmdef"
+    Write-TestFile -Path $asmdefPath -Content @($webRtc.AsmdefJson -replace '"Android",', '"Android", "WebGL",')
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a platform Unity.WebRTC does not build for fails'
+    Assert-OutputContains $run 'includePlatforms' 'platform failure names the rule'
+    Write-TestFile -Path $asmdefPath -Content $webRtc.AsmdefJson
+
+    # 19. WebRtc fallback: a missing stand-in, a missing entry point on
+    #     either side, an SDK reference in the stand-in, and a stand-in
+    #     asmdef outside WebGL or referencing the SDK all fail.
+    $fallbackPath = Join-Path $repo "$($webRtc.Root)/WebGL/SignalFishUnityWebRtc.WebGL.cs"
+    $fallbackAsmdefPath = Join-Path $repo "$($webRtc.Root)/WebGL/SignalFish.Adapters.WebRtc.WebGL.asmdef"
+    Remove-Item -LiteralPath $fallbackPath -Force
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a missing WebGL fallback fails'
+    Assert-OutputContains $run 'WebGL game code' 'missing-fallback failure names the platform'
+
+    Write-TestFile -Path $fallbackPath -Content @($webRtc.FallbackCs | Where-Object { $_ -notmatch 'connectTimeout' })
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a fallback without an entry point fails'
+    Assert-OutputContains $run 'TimeSpan connectTimeout' 'entry-point failure names the member'
+
+    Write-TestFile -Path $fallbackPath -Content (@('using Unity.WebRTC;') + @($webRtc.FallbackCs))
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a fallback that touches the SDK fails'
+    Assert-OutputContains $run 'compiles where the SDK does not' 'SDK-in-fallback failure names the rule'
+    Write-TestFile -Path $fallbackPath -Content $webRtc.FallbackCs
+
+    $bridgePath = Join-Path $repo "$($webRtc.Root)/Runtime/Engine/$($webRtc.BridgeFile)"
+    Write-TestFile -Path $bridgePath -Content @($webRtc.BridgeCs | Where-Object { $_ -notmatch 'IsSupported' })
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a bridge without a fallback entry point fails'
+    Assert-OutputContains $run 'fallback entry point' 'bridge entry-point failure names the rule'
+    Write-TestFile -Path $bridgePath -Content $webRtc.BridgeCs
+
+    Write-TestFile -Path $fallbackAsmdefPath -Content @($webRtc.FallbackAsmdefJson -replace '\["WebGL"\]', '["WebGL", "Editor"]')
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a fallback asmdef outside WebGL fails'
+    Assert-OutputContains $run 'exactly WebGL' 'fallback-platform failure names the rule'
+
+    Write-TestFile -Path $fallbackAsmdefPath -Content @($webRtc.FallbackAsmdefJson -replace '\["SignalFish.Client"\]', '["SignalFish.Client", "Unity.WebRTC"]')
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 1 $run.ExitCode 'WebRtc: a fallback asmdef referencing the SDK fails'
+    Assert-OutputContains $run 'does not build for WebGL' 'fallback-reference failure names the platform'
+    Write-TestFile -Path $fallbackAsmdefPath -Content $webRtc.FallbackAsmdefJson
+
+    $run = Invoke-Pwsh -ScriptPath $lint -Arguments @('-RepoRoot', $repo, '-NoBuild')
+    Assert-Equal 0 $run.ExitCode 'WebRtc: the restored fixture passes without the shared adapter core'
 
     # 17. The real repository passes the full lane (compiles included).
     $realRoot = (Resolve-Path (Join-Path (Split-Path -Parent $PSScriptRoot) '..')).Path

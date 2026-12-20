@@ -16,11 +16,12 @@ has a seam and a controller:
 - `MeshController` drives the seam from the server's session plan.
 
 !!! note "Driver status"
-    No driver ships for plain .NET yet. A Unity driver on
-    `com.unity.webrtc` is in progress
-    ([#188](https://github.com/Ambiguous-Interactive/signal-fish-client-dotnet/issues/188)).
-    Until a driver is connected, every game uses the server relay, which
-    is always available.
+    Unity has a driver on `com.unity.webrtc` (see
+    [The Unity driver](#the-unity-driver)). Plain .NET has no WebRTC stack
+    connected yet: `RtcSessionDriver` does the WebRTC steps, and a .NET
+    stack needs only its small port (see
+    [Writing a driver](#writing-a-driver)). Until a driver is connected,
+    every game uses the server relay, which is always available.
 
 ## What the controller does
 
@@ -42,6 +43,27 @@ has a seam and a controller:
 - When the client refuses a signal for now (a full send buffer or a
   pending room operation), it keeps the signal and sends it on a later
   poll, before any later driver output.
+
+## Advertise mesh support
+
+The server plans a mesh only for clients that say they can run one. In
+`Authenticate`, send protocol version 3, the `webrtc` transport, and a
+peer-to-peer topology. Keep `relay` in both lists, so the server can
+fall back:
+
+```csharp
+client.SendAuthenticate(
+    new AuthenticateMessage(
+        appId: appId,
+        protocolVersion: 3,
+        supportedTransports: new[] { "webrtc", "relay" },
+        supportedTopologies: new[] { "mesh", "host", "relay" }
+    )
+);
+```
+
+The Rust SDK's `MeshController` adds the same values by itself. Here the
+game sends them, so a client without a driver does not ask for a mesh.
 
 ## The loop
 
@@ -79,7 +101,11 @@ void Update()
 
 To send, call `mesh.Send(peer, bytes)`. It returns `false` when the direct
 path to that peer is not open: send through the relay (`SendGameData` or
-`SendBinaryGameData`) instead. `mesh.Session`
+`SendBinaryGameData`) instead. The relay sends to the whole room, so a
+peer with a direct path also gets the relay copy. Send each message
+through the relay once, not once for each peer without a direct path.
+The Mesh Quick Start sample sends directly only when every peer of the
+plan has a direct path, and through the relay otherwise. `mesh.Session`
 is the session view the controller folds (`MeshSession`); do not fold
 the same events into a second `MeshSession`. Call `mesh.Shutdown()` when
 the session ends.
@@ -87,10 +113,53 @@ the session ends.
 Call all controller members from one thread: the thread that polls the
 client.
 
+## The Unity driver
+
+The `com.ambiguous-interactive.signalfish.webrtc` package
+(`unity/Adapters/WebRtc`) connects the driver to `com.unity.webrtc` 3.0.
+It needs Unity 6, because `com.unity.webrtc` 3.0 does. It is the
+package's only new dependency, and the Package Manager installs it.
+
+```csharp
+if (SignalFishUnityWebRtc.IsSupported)
+{
+    driver = SignalFishUnityWebRtc.CreateDriver();
+    mesh = new MeshController(client, driver);
+}
+```
+
+- Each peer gets two data channels: `reliable` (ordered) and
+  `unreliable` (unordered, no retransmissions). `mesh.Send` uses the
+  reliable channel. For frequent state, call
+  `driver.Send(peer, WebRtcChannel.Unreliable, bytes)`.
+- A peer that does not connect in 10 seconds is reported disconnected,
+  and the game uses the relay. `CreateDriver(TimeSpan)` sets another
+  timeout.
+- The driver uses the STUN and TURN servers of the server's plan.
+- Use the driver and the controller on the main thread:
+  `com.unity.webrtc` reports there.
+- Call `driver.Dispose()` after `mesh.Shutdown()`.
+
+`com.unity.webrtc` builds for Windows, macOS, Linux, Android, iOS, and
+the editor, but not for WebGL. On WebGL the package has a stand-in:
+`IsSupported` is `false`, and `CreateDriver` throws
+`PlatformNotSupportedException`. A browser game uses the relay. The
+sample **Mesh Quick Start** shows the whole loop. The
+[Unity validation runbook](unity-validation.md) lists what a player
+build must still prove: IL2CPP, iOS, and Android are not verified yet.
+
 ## Writing a driver
 
-Implement `IWebRtcDriver` on your WebRTC stack. The contract is the same
-as the Rust SDK's `WebRtcDriver`:
+For a WebRTC stack with the browser API (an `RTCPeerConnection` with
+data channels), implement only the port: `IRtcSessionFactory`,
+`IRtcSession`, `IRtcDataChannel`, and the two operation types. Then give
+the factory to `RtcSessionDriver`. It runs the offer and answer steps,
+holds ICE candidates until each description is set, opens the two
+channels, and applies the connect timeout. The Unity package is such a
+port.
+
+For any other stack, implement `IWebRtcDriver` directly. The contract is
+the same as the Rust SDK's `WebRtcDriver`:
 
 | Member | Contract |
 |---|---|

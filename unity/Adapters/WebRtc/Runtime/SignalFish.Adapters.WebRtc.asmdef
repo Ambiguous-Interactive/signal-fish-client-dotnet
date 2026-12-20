@@ -1,0 +1,27 @@
+{
+    "name": "SignalFish.Adapters.WebRtc",
+    "rootNamespace": "SignalFish.Client.Adapters.WebRtc",
+    "references": ["SignalFish.Client", "Unity.WebRTC"],
+    "includePlatforms": [
+        "Android",
+        "Editor",
+        "iOS",
+        "LinuxStandalone64",
+        "macOSStandalone",
+        "WindowsStandalone64"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": ["SIGNALFISH_WEBRTC"],
+    "versionDefines": [
+        {
+            "name": "com.unity.webrtc",
+            "expression": "3.0.0",
+            "define": "SIGNALFISH_WEBRTC"
+        }
+    ],
+    "noEngineReferences": false
+}

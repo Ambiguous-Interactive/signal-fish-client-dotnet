@@ -24,7 +24,7 @@ root; tag pushes only — it never runs on branches or PRs):
    branches, PR CI) fall back to a `0.1.0-alpha.0` pre-release
    (suffixed `.<commit-height>` when the checkout has history depth)
    instead of failing.
-4. Packs all nine Unity UPM packages into `.tgz` tarballs
+4. Packs all ten Unity UPM packages into `.tgz` tarballs
    (`scripts/pack-unity-packages.ps1`): the core SDK package through
    the sync script's staging (fresh source mirror + shipped-asmdef
    check), every adapter verbatim from its source tree. A manifest
@@ -38,11 +38,11 @@ root; tag pushes only — it never runs on branches or PRs):
 6. Publishes the `.nupkg` to **GitHub Packages** (always).
 7. Publishes the `.nupkg` + `.snupkg` to **nuget.org** (only if
    `NUGET_API_KEY` is set — see below).
-8. Publishes the nine UPM tarballs to the **npm registry** (only if
+8. Publishes the ten UPM tarballs to the **npm registry** (only if
    `NPM_TOKEN` is set — see below). Versions npm already has are
    skipped.
 9. Creates a **GitHub Release** with generated notes and attaches the
-   `.nupkg`/`.snupkg` and the nine UPM `.tgz` tarballs — the no-auth
+   `.nupkg`/`.snupkg` and the ten UPM `.tgz` tarballs — the no-auth
    fallback consumers can download directly (NuGet feed or Unity
    package, no registry or PAT needed).
 
@@ -70,7 +70,7 @@ version coupling is a reviewed change that lands **before** the tag.
    generated from commit history, so the changelog is the human-facing
    record — write it for the consumer, not the committer.
 3. **Version-couple the UPM fleet** (`unity/**/package.json`): set all
-   nine package manifests to the tag's version — for an rc tag, the rc
+   ten package manifests to the tag's version — for an rc tag, the rc
    version; the fleet ships exactly what the tag ships — and re-pin
    every internal dependency to it. The adapters depend on the core
    SDK package and on each other with exact pins — a core bump without
@@ -96,13 +96,13 @@ version coupling is a reviewed change that lands **before** the tag.
 
 ### After the run
 
-- The GitHub Release exists with `.nupkg` + `.snupkg` + the nine UPM
+- The GitHub Release exists with `.nupkg` + `.snupkg` + the ten UPM
   `.tgz` tarballs attached.
 - GitHub Packages shows the new version (consumers authenticate with a PAT
   per [GitHub's package auth rules](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry)).
 - If `NUGET_API_KEY` was set, the package is live on nuget.org within a
   few minutes of the push step.
-- If `NPM_TOKEN` was set, the nine UPM packages are live on npmjs.com
+- If `NPM_TOKEN` was set, the ten UPM packages are live on npmjs.com
   within a few minutes; Unity users resolve them through the package
   manager UI (see "Discovery: npm + OpenUPM" below).
 - The released package is now the **API-compat baseline**: every PR's
@@ -158,7 +158,7 @@ break ships, remove the stale entries — the new baseline covers them.
 ## Discovery: npm + OpenUPM
 
 The Unity packages ship as release artifacts: every `v*` tag attaches
-all nine UPM `.tgz` tarballs to the GitHub Release next to the NuGet
+all ten UPM `.tgz` tarballs to the GitHub Release next to the NuGet
 packages (see the pipeline above), and
 `scripts/sync-unity-package.ps1 -Pack` stages the same core tarball by
 hand. Tarballs alone are not **discovery** — this is how Unity users
