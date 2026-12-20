@@ -39,7 +39,7 @@ namespace SignalFish.Client.Async
     /// player seat, emitting <c>Reconnecting</c>/<c>ReconnectAbandoned</c>
     /// markers on the event stream.
     /// </summary>
-    public sealed class SignalFishClient : IAsyncDisposable
+    public sealed class SignalFishClient : IAsyncDisposable, IMeshSignaling
     {
         /// <summary>
         /// One queued command frame plus its wire lane: JSON envelopes ride

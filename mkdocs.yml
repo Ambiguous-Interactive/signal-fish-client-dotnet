@@ -103,6 +103,7 @@ nav:
   - Use the SDK:
       - Async Client: client-api.md
       - Polling Client: polling-client.md
+      - Peer-to-Peer (WebRTC): peer-to-peer.md
       - Events: events.md
       - Errors: errors.md
       - Testing: testing.md

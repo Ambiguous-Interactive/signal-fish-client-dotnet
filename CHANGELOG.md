@@ -8,6 +8,15 @@ changes (CI, tests, tooling, docs) are not listed.
 
 ### Added
 
+- A WebRTC driver seam for peer-to-peer data in mesh sessions.
+  `IWebRtcDriver` wraps a WebRTC stack, and `MeshController` drives it
+  from the session plan: it connects the planned peers in the server's
+  offerer role, relays signals both ways for the current generation,
+  restarts or closes handshakes when the plan changes, and reports
+  `TransportStatus`. Both clients implement the new `IMeshSignaling`.
+  `PeerSignal` reads and writes the `{"Offer"|"Answer"|"IceCandidate"}`
+  signal shape. The core gets no new dependency, and no driver ships
+  yet; see the Peer-to-Peer Data page.
 - `ProtocolInfoMessage` surfaces the server 0.10.0 advertisement fields
   `ImplementationVersion` and `GameDataLimits`: a session can pin the
   exact server release it was tested against (disclosed behind
