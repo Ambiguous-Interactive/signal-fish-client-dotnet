@@ -213,6 +213,66 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void SendWaitsUntilTheDownEdgeIsPolled()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = ConnectedPeer(driver, factory, false);
+
+            // The remote side closes and reopens the reliable channel before the game polls.
+            session.Channel(RtcSessionDriver.ReliableLabel).RemoteClose();
+            session.Announce(RtcSessionDriver.ReliableLabel).Open();
+
+            Assert.That(driver.IsOpen(B, WebRtcChannel.Reliable), Is.True);
+            Assert.That(
+                driver.Send(B, new byte[] { 1 }),
+                Is.False,
+                "the down edge is still queued"
+            );
+            Assert.That(driver.TryPoll(out WebRtcDriverEvent down), Is.True);
+            Assert.That(down.Kind, Is.EqualTo(WebRtcDriverEventKind.Disconnected));
+            Assert.That(driver.Send(B, new byte[] { 2 }), Is.True);
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Connected")));
+            Assert.That(
+                session.Channel(RtcSessionDriver.ReliableLabel).Sent,
+                Is.EqualTo(new List<byte[]> { new byte[] { 2 } })
+            );
+        }
+
+        [TestCase(false, null, null)]
+        [TestCase(true, 0, null)]
+        [TestCase(true, null, 500)]
+        public void ARemoteReliableChannelThatCanLoseMessagesIsRefused(
+            bool ordered,
+            int? maxRetransmits,
+            int? maxPacketLifeTime
+        )
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = Negotiate(driver, factory, false);
+
+            FakeRtcChannel lossy = session.Announce(
+                RtcSessionDriver.ReliableLabel,
+                ordered,
+                maxRetransmits,
+                maxPacketLifeTime
+            );
+            session.Announce(RtcSessionDriver.UnreliableLabel, false, 0).Open();
+            lossy.Open();
+            lossy.Receive(1);
+
+            Assert.That(lossy.Closed, Is.True);
+            Assert.That(Drain(driver), Is.Empty, "no up edge and no data from the refused channel");
+            Assert.That(driver.IsOpen(B, WebRtcChannel.Reliable), Is.False);
+
+            session.Announce(RtcSessionDriver.ReliableLabel).Open();
+            Assert.That(
+                Drain(driver),
+                Is.EqualTo(Expected("Connected")),
+                "an ordered, reliable channel counts"
+            );
+        }
+
+        [Test]
         public void CloseChannelReportsTheDownEdgeOnce()
         {
             (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
@@ -380,6 +440,22 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void DisconnectDropsTheDownEdgeOfAFailedConnection()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            ConnectedPeer(driver, factory, true);
+            factory.Last.Events.OnFailed();
+
+            driver.Disconnect(B);
+            Assert.That(Drain(driver), Is.Empty);
+
+            ConnectedPeer(driver, factory, true);
+            factory.Last.Events.OnFailed();
+            driver.Connect(B, Generation, false);
+            Assert.That(Drain(driver), Is.Empty, "a new handshake drops the old down edge too");
+        }
+
+        [Test]
         public void ConnectingAgainRestartsTheConnectionWithoutAnEvent()
         {
             (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
@@ -430,9 +506,16 @@ namespace SignalFish.Client.Tests.V3
             (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
             ConnectedPeer(driver, factory, false);
 
+            factory.Last.Channel(RtcSessionDriver.ReliableLabel).Receive(1);
+            factory.Last.Events.OnIceCandidate(FirstCandidate);
+
             driver.OnSignal(B, Generation, PeerSignal.Offer("second-offer"));
 
-            Assert.That(Drain(driver), Is.EqualTo(Expected("Disconnected", "Answer(answer-sdp)")));
+            Assert.That(
+                Drain(driver),
+                Is.EqualTo(Expected("Disconnected", "Answer(answer-sdp)")),
+                "the old connection's queued data and candidates are dropped"
+            );
             Assert.That(factory.Sessions.Count, Is.EqualTo(2));
             Assert.That(factory.Sessions[0].Closed, Is.True);
             Assert.That(factory.Sessions[1].Calls[0], Is.EqualTo("SetRemote(Offer, second-offer)"));
@@ -675,7 +758,12 @@ namespace SignalFish.Client.Tests.V3
             )
             {
                 FakeRtcChannel local = offerer.Channel(label);
-                FakeRtcChannel remote = answerer.Announce(label);
+                FakeRtcChannel remote = answerer.Announce(
+                    label,
+                    local.Ordered,
+                    local.MaxRetransmits,
+                    local.MaxPacketLifeTime
+                );
                 local.Partner = remote;
                 remote.Partner = local;
                 local.Open();

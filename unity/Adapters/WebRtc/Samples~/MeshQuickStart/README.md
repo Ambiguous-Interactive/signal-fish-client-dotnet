@@ -17,8 +17,9 @@ What to look at:
   `mesh` topology. The server plans a mesh only for clients that do.
 - `Update()` gives every polled event to the controller, then drains the
   controller's peer events.
-- `SendTick()` sends on each open direct path and falls back to the
-  server relay when no direct path is open.
+- `SendTick()` sends directly when every peer of the session plan has an
+  open direct path. Otherwise it sends once through the server relay,
+  which reaches the whole room.
 
 The console shows `direct path ... is open` for each peer when the data
 channels open, then `direct from ...` lines. A pair that cannot connect

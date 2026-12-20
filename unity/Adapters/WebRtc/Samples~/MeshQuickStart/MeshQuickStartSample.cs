@@ -173,22 +173,49 @@ namespace SignalFish.Samples
             }
         }
 
+        /*
+            The relay sends to the whole room, so send directly only when
+            every planned peer has a direct path, else once through the relay.
+        */
         private void SendTick()
         {
             byte[] payload = Encoding.UTF8.GetBytes("{\"tick\":" + tick++ + "}");
-            bool direct = false;
-            if (mesh is not null)
+            if (mesh is not null && AllPeersDirect(mesh))
             {
-                foreach (Guid peer in mesh.ConnectedPeers)
+                bool sent = true;
+                foreach (MeshPeer peer in mesh.Session.Peers)
                 {
-                    direct |= mesh.Send(peer, payload);
+                    sent &= mesh.Send(peer.PlayerId, payload);
+                }
+
+                if (sent)
+                {
+                    return;
                 }
             }
 
-            if (!direct && client is not null && inRoom)
+            if (client is not null && inRoom)
             {
                 Admit(client.SendGameData(new GameDataMessage(payload)));
             }
+        }
+
+        private static bool AllPeersDirect(MeshController mesh)
+        {
+            if (!mesh.Session.IsP2p || mesh.Session.Peers.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (MeshPeer peer in mesh.Session.Peers)
+            {
+                if (!mesh.IsConnected(peer.PlayerId))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void Admit(CommandSend send)

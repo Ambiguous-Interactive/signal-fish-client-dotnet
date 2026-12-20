@@ -96,6 +96,9 @@ namespace SignalFish.Client.V3
 
             internal bool Closed { get; set; }
 
+            // The sequence number of this peer's latest queued down edge.
+            internal long DownSequence { get; set; }
+
             private readonly RtcSessionDriver _owner;
 
             internal PeerState(
@@ -184,9 +187,14 @@ namespace SignalFish.Client.V3
         private readonly Func<TimeSpan> _clock;
         private readonly Dictionary<Guid, PeerState> _peers = new Dictionary<Guid, PeerState>();
         private readonly List<PeerState> _scratch = new List<PeerState>();
-        private readonly Queue<WebRtcDriverEvent> _events = new Queue<WebRtcDriverEvent>();
+
+        // Each queued event carries its sequence number, so Send can tell whether a peer's down edge is still queued.
+        private readonly Queue<(long Sequence, WebRtcDriverEvent Event)> _events =
+            new Queue<(long Sequence, WebRtcDriverEvent Event)>();
         private IceServerInfo[] _iceServers = Array.Empty<IceServerInfo>();
         private bool _disposed;
+        private long _queued;
+        private long _polled;
 
         /// <summary>
         /// Initializes a driver with the <see cref="DefaultConnectTimeout"/>.
@@ -245,9 +253,10 @@ namespace SignalFish.Client.V3
             if (_peers.TryGetValue(peer, out PeerState? existing))
             {
                 Remove(existing);
-                Purge(peer);
             }
 
+            // A failed connection leaves its down edge queued after it is gone; it belongs to the old round too.
+            Purge(peer);
             Start(peer, generation, initiate);
         }
 
@@ -309,6 +318,7 @@ namespace SignalFish.Client.V3
                 || !(SlotFor(state, channel) is ChannelSlot slot)
                 || !slot.Open
                 || slot.Current is null
+                || state.DownSequence > _polled
             )
             {
                 return false;
@@ -375,8 +385,9 @@ namespace SignalFish.Client.V3
             if (_peers.TryGetValue(peer, out PeerState? state))
             {
                 Remove(state);
-                Purge(peer);
             }
+
+            Purge(peer);
         }
 
         /// <inheritdoc />
@@ -389,7 +400,9 @@ namespace SignalFish.Client.V3
 
             if (_events.Count > 0)
             {
-                driverEvent = _events.Dequeue();
+                (long sequence, WebRtcDriverEvent queued) = _events.Dequeue();
+                _polled = sequence;
+                driverEvent = queued;
                 return true;
             }
 
@@ -419,6 +432,9 @@ namespace SignalFish.Client.V3
             _scratch.Clear();
             _events.Clear();
         }
+
+        private static bool IsOrderedAndReliable(IRtcDataChannel channel) =>
+            channel.Ordered && channel.MaxRetransmits is null && channel.MaxPacketLifeTime is null;
 
         private static IRtcDataChannel CreateChannel(IRtcSession session, WebRtcChannel channel) =>
             channel == WebRtcChannel.Reliable
@@ -494,9 +510,11 @@ namespace SignalFish.Client.V3
                 */
                 bool wasConnected = state.Connected;
                 Remove(state);
+                // Signals and data still queued belong to the old connection.
+                Purge(state.Id);
                 if (wasConnected)
                 {
-                    _events.Enqueue(WebRtcDriverEvent.ForDisconnected(state.Id, state.Generation));
+                    QueueDown(state);
                 }
 
                 Start(state.Id, state.Generation, false);
@@ -604,7 +622,7 @@ namespace SignalFish.Client.V3
         // The remote side drops a candidate that arrives before the description, so hold local candidates until it is sent.
         private void SendLocalDescription(PeerState state, PeerSignal description)
         {
-            _events.Enqueue(WebRtcDriverEvent.ForSignal(state.Id, state.Generation, description));
+            Queue(WebRtcDriverEvent.ForSignal(state.Id, state.Generation, description));
             state.LocalDescriptionSent = true;
             foreach (IceCandidateInit candidate in state.LocalCandidates)
             {
@@ -615,7 +633,7 @@ namespace SignalFish.Client.V3
         }
 
         private void SendCandidate(PeerState state, in IceCandidateInit candidate) =>
-            _events.Enqueue(
+            Queue(
                 WebRtcDriverEvent.ForSignal(
                     state.Id,
                     state.Generation,
@@ -655,6 +673,18 @@ namespace SignalFish.Client.V3
         {
             if (state.Closed || !(SlotForLabel(state, channel.Label) is ChannelSlot slot))
             {
+                return;
+            }
+
+            if (ReferenceEquals(slot, state.Reliable) && !IsOrderedAndReliable(channel))
+            {
+                /*
+                    Send relies on the reliable channel, so a remote one that
+                    can drop or reorder messages never counts. It stays
+                    untracked, so its data is dropped. The unreliable channel
+                    promises nothing, so any mode serves there.
+                */
+                channel.Close();
                 return;
             }
 
@@ -699,7 +729,7 @@ namespace SignalFish.Client.V3
             {
                 state.Connected = true;
                 state.EverConnected = true;
-                _events.Enqueue(WebRtcDriverEvent.ForConnected(state.Id, state.Generation));
+                Queue(WebRtcDriverEvent.ForConnected(state.Id, state.Generation));
             }
         }
 
@@ -726,7 +756,7 @@ namespace SignalFish.Client.V3
                 return;
             }
 
-            _events.Enqueue(WebRtcDriverEvent.ForData(state.Id, state.Generation, data));
+            Queue(WebRtcDriverEvent.ForData(state.Id, state.Generation, data));
         }
 
         private void ClearSlot(PeerState state, ChannelSlot slot)
@@ -737,7 +767,7 @@ namespace SignalFish.Client.V3
             if (ReferenceEquals(slot, state.Reliable) && state.Connected)
             {
                 state.Connected = false;
-                _events.Enqueue(WebRtcDriverEvent.ForDisconnected(state.Id, state.Generation));
+                QueueDown(state);
             }
         }
 
@@ -753,7 +783,7 @@ namespace SignalFish.Client.V3
             Remove(state);
             if (report)
             {
-                _events.Enqueue(WebRtcDriverEvent.ForDisconnected(state.Id, state.Generation));
+                QueueDown(state);
             }
         }
 
@@ -778,12 +808,25 @@ namespace SignalFish.Client.V3
         {
             for (int count = _events.Count; count > 0; count--)
             {
-                WebRtcDriverEvent queued = _events.Dequeue();
-                if (queued.Peer != peer)
+                (long Sequence, WebRtcDriverEvent Event) queued = _events.Dequeue();
+                if (queued.Event.Peer != peer)
                 {
                     _events.Enqueue(queued);
                 }
             }
+        }
+
+        private void Queue(in WebRtcDriverEvent driverEvent)
+        {
+            _queued++;
+            _events.Enqueue((_queued, driverEvent));
+        }
+
+        // Send refuses the peer until this event is polled, as IWebRtcDriver.Send requires.
+        private void QueueDown(PeerState state)
+        {
+            Queue(WebRtcDriverEvent.ForDisconnected(state.Id, state.Generation));
+            state.DownSequence = _queued;
         }
     }
 }

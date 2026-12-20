@@ -1433,6 +1433,9 @@ namespace Unity.WebRTC
         public DelegateOnOpen OnOpen { get; set; }
         public DelegateOnClose OnClose { get; set; }
         public string Label => null;
+        public bool Ordered => true;
+        public ushort MaxRetransmits => 0;
+        public ushort MaxRetransmitTime => 0;
         public RTCDataChannelState ReadyState => RTCDataChannelState.Connecting;
         public override void Dispose() { }
         public void Send(string msg) { }
@@ -1851,6 +1854,7 @@ $adapters = @{
             'CreateDataChannel',
             'maxRetransmits',
             'ordered',
+            'MaxRetransmitTime',
             'OnOpen',
             'OnClose',
             'OnMessage',

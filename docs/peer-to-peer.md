@@ -101,7 +101,11 @@ void Update()
 
 To send, call `mesh.Send(peer, bytes)`. It returns `false` when the direct
 path to that peer is not open: send through the relay (`SendGameData` or
-`SendBinaryGameData`) instead. `mesh.Session`
+`SendBinaryGameData`) instead. The relay sends to the whole room, so a
+peer with a direct path also gets the relay copy. Send each message
+through the relay once, not once for each peer without a direct path.
+The Mesh Quick Start sample sends directly only when every peer of the
+plan has a direct path, and through the relay otherwise. `mesh.Session`
 is the session view the controller folds (`MeshSession`); do not fold
 the same events into a second `MeshSession`. Call `mesh.Shutdown()` when
 the session ends.

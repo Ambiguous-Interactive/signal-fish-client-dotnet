@@ -84,7 +84,7 @@ namespace SignalFish.Client.Tests.V3
                     + (maxRetransmits?.ToString(CultureInfo.InvariantCulture) ?? "null")
                     + ")"
             );
-            FakeRtcChannel channel = new FakeRtcChannel(this, label);
+            FakeRtcChannel channel = new FakeRtcChannel(this, label, ordered, maxRetransmits, null);
             Channels.Add(channel);
             return channel;
         }
@@ -94,9 +94,20 @@ namespace SignalFish.Client.Tests.V3
         public void Dispose() => Disposed = true;
 
         /// <summary>Creates a channel as if the remote side opened it, and reports it.</summary>
-        internal FakeRtcChannel Announce(string label)
+        internal FakeRtcChannel Announce(
+            string label,
+            bool ordered = true,
+            int? maxRetransmits = null,
+            int? maxPacketLifeTime = null
+        )
         {
-            FakeRtcChannel channel = new FakeRtcChannel(this, label);
+            FakeRtcChannel channel = new FakeRtcChannel(
+                this,
+                label,
+                ordered,
+                maxRetransmits,
+                maxPacketLifeTime
+            );
             Channels.Add(channel);
             Events.OnDataChannel(channel);
             return channel;
@@ -144,6 +155,12 @@ namespace SignalFish.Client.Tests.V3
     {
         public string Label { get; }
 
+        public bool Ordered { get; }
+
+        public int? MaxRetransmits { get; }
+
+        public int? MaxPacketLifeTime { get; }
+
         internal bool IsOpen { get; private set; }
 
         internal bool Closed { get; private set; }
@@ -155,10 +172,19 @@ namespace SignalFish.Client.Tests.V3
 
         private readonly FakeRtcSession _session;
 
-        internal FakeRtcChannel(FakeRtcSession session, string label)
+        internal FakeRtcChannel(
+            FakeRtcSession session,
+            string label,
+            bool ordered,
+            int? maxRetransmits,
+            int? maxPacketLifeTime
+        )
         {
             _session = session;
             Label = label;
+            Ordered = ordered;
+            MaxRetransmits = maxRetransmits;
+            MaxPacketLifeTime = maxPacketLifeTime;
         }
 
         public bool Send(ReadOnlyMemory<byte> data)

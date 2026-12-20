@@ -710,6 +710,7 @@ try {
             '            channel.OnClose = null;',
             '            channel.OnMessage = null;',
             '            _ = channel.ReadyState == RTCDataChannelState.Open;',
+            '            _ = channel.Ordered && channel.MaxRetransmits == channel.MaxRetransmitTime;',
             '            server.credentialType = RTCIceCredentialType.Password;',
             '        }',
             '    }',

@@ -243,7 +243,16 @@ namespace SignalFish.Client.Adapters.WebRtc
     /// <summary>One <c>RTCDataChannel</c> behind the <see cref="IRtcDataChannel"/> port.</summary>
     internal sealed class UnityRtcChannel : IRtcDataChannel
     {
+        // libwebrtc reports a limit that is not set as 65535 (SctpDataChannel's static_cast<uint16_t>(-1)).
+        private const ushort NoLimit = ushort.MaxValue;
+
         public string Label { get; }
+
+        public bool Ordered { get; }
+
+        public int? MaxRetransmits { get; }
+
+        public int? MaxPacketLifeTime { get; }
 
         private readonly RTCDataChannel _channel;
 
@@ -251,6 +260,9 @@ namespace SignalFish.Client.Adapters.WebRtc
         {
             _channel = channel;
             Label = channel.Label;
+            Ordered = channel.Ordered;
+            MaxRetransmits = Limit(channel.MaxRetransmits);
+            MaxPacketLifeTime = Limit(channel.MaxRetransmitTime);
             channel.OnOpen = () => events.OnChannelOpen(this);
             channel.OnClose = () => events.OnChannelClosed(this);
             channel.OnMessage = bytes => events.OnMessage(this, bytes);
@@ -289,6 +301,8 @@ namespace SignalFish.Client.Adapters.WebRtc
             _channel.OnMessage = null;
             _channel.Dispose();
         }
+
+        private static int? Limit(ushort value) => value == NoLimit ? (int?)null : value;
     }
 
     /// <summary>A set-description step behind the <see cref="IRtcOperation"/> port.</summary>
