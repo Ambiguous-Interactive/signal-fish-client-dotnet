@@ -53,7 +53,11 @@ namespace SignalFish.Client.Adapters.WebRtc.Editor
 
         private static bool WebRtcIsPresent()
         {
-            if (PackageInfo.FindForAssetPath($"Packages/{WebRtcPackageName}") != null)
+            if (
+                UnityEditor.PackageManager.PackageInfo.FindForAssetPath(
+                    $"Packages/{WebRtcPackageName}"
+                ) != null
+            )
             {
                 return true;
             }

@@ -341,6 +341,88 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void TheOffererKeepsItsReopenedChannelWhenItOpensBeforeTheirs()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = ConnectedPeer(driver, factory, true);
+            session.Channel(RtcSessionDriver.ReliableLabel).RemoteClose();
+            Drain(driver);
+            driver.OpenChannel(B, WebRtcChannel.Reliable);
+            FakeRtcChannel own = session.Channel(RtcSessionDriver.ReliableLabel);
+            own.Open();
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Connected")));
+
+            FakeRtcChannel theirs = session.Announce(RtcSessionDriver.ReliableLabel);
+
+            Assert.That(theirs.Closed, Is.True, "the answerer's channel loses");
+            Assert.That(own.Closed, Is.False);
+            Assert.That(driver.Send(B, new byte[] { 1 }), Is.True);
+            Assert.That(own.Sent.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheAnswererTakesTheOfferersChannelWhenItsReopenedChannelOpensFirst()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = ConnectedPeer(driver, factory, false);
+            session.Channel(RtcSessionDriver.ReliableLabel).RemoteClose();
+            Drain(driver);
+            driver.OpenChannel(B, WebRtcChannel.Reliable);
+            FakeRtcChannel own = session.Channel(RtcSessionDriver.ReliableLabel);
+            own.Open();
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Connected")));
+
+            FakeRtcChannel theirs = session.Announce(RtcSessionDriver.ReliableLabel);
+            Assert.That(own.Closed, Is.True, "the answerer's own channel loses");
+            session.Events.OnChannelClosed(own);
+            theirs.Open();
+
+            Assert.That(Drain(driver), Is.Empty, "the peer stays connected");
+            Assert.That(driver.Send(B, new byte[] { 1 }), Is.True);
+            Assert.That(theirs.Sent.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ARemoteReopenReplacesTheOfferersChannelWhoseCloseIsLate()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = ConnectedPeer(driver, factory, true);
+            FakeRtcChannel old = session.Channel(RtcSessionDriver.ReliableLabel);
+
+            FakeRtcChannel replacement = session.Announce(RtcSessionDriver.ReliableLabel);
+            Assert.That(replacement.Closed, Is.False, "the remote side closed the old channel");
+            old.Receive(5);
+            session.Events.OnChannelClosed(old);
+            replacement.Open();
+
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Data(5)")));
+            Assert.That(driver.Send(B, new byte[] { 1 }), Is.True);
+            Assert.That(replacement.Sent.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AReopenedChannelTheRemoteSideUsedIsReplacedByItsNextReopen()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcSession session = ConnectedPeer(driver, factory, true);
+            session.Channel(RtcSessionDriver.ReliableLabel).RemoteClose();
+            Drain(driver);
+            driver.OpenChannel(B, WebRtcChannel.Reliable);
+            FakeRtcChannel own = session.Channel(RtcSessionDriver.ReliableLabel);
+            own.Open();
+            own.Receive(1);
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Connected", "Data(1)")));
+
+            FakeRtcChannel replacement = session.Announce(RtcSessionDriver.ReliableLabel);
+            Assert.That(replacement.Closed, Is.False, "the remote side used the reopened channel");
+            session.Events.OnChannelClosed(own);
+            replacement.Open();
+
+            Assert.That(driver.Send(B, new byte[] { 2 }), Is.True);
+            Assert.That(replacement.Sent.Count, Is.EqualTo(1));
+        }
+
+        [Test]
         public void ANewRemoteChannelReplacesOneWhoseCloseIsLate()
         {
             (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
@@ -360,6 +442,74 @@ namespace SignalFish.Client.Tests.V3
             );
             Assert.That(driver.Send(B, WebRtcChannel.Unreliable, new byte[] { 1 }), Is.True);
             Assert.That(replacement.Sent.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void EachPollAdvancesHandshakesWhileAnotherPeersDataIsQueued()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            FakeRtcChannel busy = ConnectedPeer(driver, factory, true)
+                .Channel(RtcSessionDriver.ReliableLabel);
+            busy.Receive(0);
+            driver.Connect(A, Generation, true);
+
+            // The game takes one event a frame while B keeps sending, so the queue is never empty.
+            List<string> taken = new List<string>();
+            for (byte frame = 1; frame <= 4; frame++)
+            {
+                busy.Receive(frame);
+                Assert.That(driver.TryPoll(out WebRtcDriverEvent driverEvent), Is.True);
+                taken.Add(Describe(driverEvent));
+            }
+
+            Assert.That(taken, Does.Contain("Offer(offer-sdp)"));
+        }
+
+        [Test]
+        public void AnOfferHeldDuringGlareIsAnsweredAfterAFlipToAnswerer()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            driver.Connect(B, Generation, true);
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Offer(offer-sdp)")));
+
+            // B got its offerer assignment first and sent its own offer.
+            driver.OnSignal(B, Generation, PeerSignal.Offer("flipped-offer"));
+            Assert.That(Drain(driver), Is.Empty);
+            driver.Connect(B, Generation, false);
+
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Answer(answer-sdp)")));
+            Assert.That(factory.Last.Calls[0], Is.EqualTo("SetRemote(Offer, flipped-offer)"));
+        }
+
+        [Test]
+        public void AHeldOfferIsDroppedByAnAnswerOrAnotherGeneration()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            driver.Connect(B, Generation, true);
+            Drain(driver);
+            driver.OnSignal(B, Generation, PeerSignal.Offer("stale-offer"));
+            driver.OnSignal(B, Generation, PeerSignal.Answer("remote-answer"));
+            Drain(driver);
+            driver.Connect(B, Generation, false);
+            Assert.That(factory.Last.Calls, Is.Empty, "the answer made the held offer obsolete");
+
+            driver.Connect(A, Generation, true);
+            driver.OnSignal(A, Generation, PeerSignal.Offer("old-generation-offer"));
+            driver.Connect(A, OtherGeneration, false);
+            Assert.That(factory.Last.Calls, Is.Empty, "a new generation waits for its own offer");
+            Assert.That(Drain(driver), Is.Empty, "nothing answers either held offer");
+        }
+
+        [Test]
+        public void ANewOfferKeepsADownEdgeThatIsStillQueued()
+        {
+            (RtcSessionDriver driver, FakeRtcFactory factory, FakeClock _) = Build(true);
+            ConnectedPeer(driver, factory, false);
+            factory.Last.Channel(RtcSessionDriver.ReliableLabel).RemoteClose();
+
+            driver.OnSignal(B, Generation, PeerSignal.Offer("second-offer"));
+
+            Assert.That(Drain(driver), Is.EqualTo(Expected("Disconnected", "Answer(answer-sdp)")));
         }
 
         [Test]

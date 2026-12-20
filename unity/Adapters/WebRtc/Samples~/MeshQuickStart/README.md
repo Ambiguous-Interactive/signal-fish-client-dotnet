@@ -12,9 +12,12 @@ What to look at:
 - `Start()` creates the driver with `SignalFishUnityWebRtc.CreateDriver()`
   and gives it to a `MeshController`. On WebGL,
   `SignalFishUnityWebRtc.IsSupported` is `false`, so the sample skips the
-  driver and uses the relay only.
+  driver and uses the relay only, through the package's browser WebSocket
+  transport (`SignalFishWebGLTransport`).
 - The `Authenticate` message advertises the `webrtc` transport and the
-  `mesh` topology. The server plans a mesh only for clients that do.
+  `mesh` topology. The server plans a mesh only for clients that do. The
+  sample sends `JoinRoom` when the `Authenticated` event arrives, because
+  the client refuses a join before then.
 - `Update()` gives every polled event to the controller, then drains the
   controller's peer events.
 - `SendTick()` sends directly when every peer of the session plan has an

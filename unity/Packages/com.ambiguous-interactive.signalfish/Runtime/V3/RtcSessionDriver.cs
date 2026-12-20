@@ -54,6 +54,13 @@ namespace SignalFish.Client.V3
 
             // Whether this side created Current (not yet adopted from the remote side).
             internal bool Local { get; set; }
+
+            /*
+                Whether OpenChannel created Current and the remote side has
+                not used it yet: the remote side may be opening the same
+                label at once.
+            */
+            internal bool Reopened { get; set; }
         }
 
         private sealed class PeerState : IRtcSessionEvents
@@ -95,6 +102,9 @@ namespace SignalFish.Client.V3
             internal bool EverConnected { get; set; }
 
             internal bool Closed { get; set; }
+
+            // An offer that arrived while this side waited for its own answer: a role flip may follow.
+            internal string? HeldOffer { get; set; }
 
             // The sequence number of this peer's latest queued down edge.
             internal long DownSequence { get; set; }
@@ -250,14 +260,28 @@ namespace SignalFish.Client.V3
                 return;
             }
 
+            string? held = null;
             if (_peers.TryGetValue(peer, out PeerState? existing))
             {
+                // A flip to answerer in the same generation answers the offer held during glare.
+                if (
+                    !initiate
+                    && string.Equals(existing.Generation, generation, StringComparison.Ordinal)
+                )
+                {
+                    held = existing.HeldOffer;
+                }
+
                 Remove(existing);
             }
 
             // A failed connection leaves its down edge queued after it is gone; it belongs to the old round too.
             Purge(peer);
             Start(peer, generation, initiate);
+            if (held is not null && _peers.TryGetValue(peer, out PeerState? started))
+            {
+                OnRemoteOffer(started, held);
+            }
         }
 
         /// <inheritdoc />
@@ -280,6 +304,8 @@ namespace SignalFish.Client.V3
                 case PeerSignalKind.Answer:
                     if (state.Initiate && state.Phase == Phase.AwaitingAnswer)
                     {
+                        // The remote side answered this side's offer, so an offer it sent during glare is obsolete.
+                        state.HeldOffer = null;
                         state.Phase = Phase.SettingRemoteAnswer;
                         state.Pending = state.Session.SetRemoteDescription(
                             RtcDescriptionKind.Answer,
@@ -376,6 +402,7 @@ namespace SignalFish.Client.V3
 
             slot.Current = CreateChannel(state.Session, channel);
             slot.Local = true;
+            slot.Reopened = true;
             return true;
         }
 
@@ -393,11 +420,8 @@ namespace SignalFish.Client.V3
         /// <inheritdoc />
         public bool TryPoll(out WebRtcDriverEvent driverEvent)
         {
-            if (_events.Count == 0)
-            {
-                Pump();
-            }
-
+            // Pump on every call, so queued data of a busy peer cannot stall another peer's handshake or deadline.
+            Pump();
             if (_events.Count > 0)
             {
                 (long sequence, WebRtcDriverEvent queued) = _events.Dequeue();
@@ -497,7 +521,22 @@ namespace SignalFish.Client.V3
         {
             if (state.Initiate)
             {
-                // The server made this side the offerer; the SDK runs no rollback.
+                /*
+                    The server made this side the offerer; the SDK runs no
+                    rollback. While this side waits for its answer, the offer
+                    can race a role flip: hold it, so a flip to answerer in
+                    Connect answers it.
+                */
+                if (
+                    state.Phase
+                    is Phase.CreatingOffer
+                        or Phase.SettingLocalOffer
+                        or Phase.AwaitingAnswer
+                )
+                {
+                    state.HeldOffer = sdp;
+                }
+
                 return;
             }
 
@@ -508,11 +547,12 @@ namespace SignalFish.Client.V3
                     generation: report the down edge of the old one, then
                     answer on a new connection.
                 */
-                bool wasConnected = state.Connected;
+                // A down edge that is queued and not yet polled is owed too: the purge drops it.
+                bool owesDown = state.Connected || state.DownSequence > _polled;
                 Remove(state);
                 // Signals and data still queued belong to the old connection.
                 Purge(state.Id);
-                if (wasConnected)
+                if (owesDown)
                 {
                     QueueDown(state);
                 }
@@ -690,7 +730,17 @@ namespace SignalFish.Client.V3
 
             if (slot.Current is IRtcDataChannel current && !ReferenceEquals(current, channel))
             {
-                if (slot.Local && !slot.Open)
+                /*
+                    A local channel that is not open yet, or that this side
+                    reopened and the remote side has not used, races the
+                    remote side opening the same label. A local channel the
+                    remote side uses was replaced: its close is still on the
+                    way, as libwebrtc reports a close only after its own
+                    stream reset.
+                */
+                bool contested = slot.Local && (!slot.Open || slot.Reopened);
+                slot.Reopened = false;
+                if (contested)
                 {
                     // Both sides opened this label at once: both keep the offerer's channel.
                     IRtcDataChannel loser = state.Initiate ? channel : current;
@@ -748,12 +798,16 @@ namespace SignalFish.Client.V3
 
         private void OnMessage(PeerState state, IRtcDataChannel channel, ReadOnlyMemory<byte> data)
         {
-            if (
-                state.Closed
-                || (SlotOf(state, channel) is null && !state.Discarded.Contains(channel))
-            )
+            ChannelSlot? slot = SlotOf(state, channel);
+            if (state.Closed || (slot is null && !state.Discarded.Contains(channel)))
             {
                 return;
+            }
+
+            if (slot is not null)
+            {
+                // The remote side uses this channel, so its reopen is settled.
+                slot.Reopened = false;
             }
 
             Queue(WebRtcDriverEvent.ForData(state.Id, state.Generation, data));
@@ -764,6 +818,7 @@ namespace SignalFish.Client.V3
             slot.Current = null;
             slot.Open = false;
             slot.Local = false;
+            slot.Reopened = false;
             if (ReferenceEquals(slot, state.Reliable) && state.Connected)
             {
                 state.Connected = false;

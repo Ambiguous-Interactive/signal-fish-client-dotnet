@@ -54,7 +54,13 @@ namespace SignalFish.Samples
 
         private async void Start()
         {
-            client = new SignalFishPollingClient(new WebSocketTransport(), SystemClock.Instance);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // The browser has no System.Net.WebSockets: use the package's browser WebSocket transport.
+            ITransport transport = new SignalFishWebGLTransport();
+#else
+            ITransport transport = new WebSocketTransport();
+#endif
+            client = new SignalFishPollingClient(transport, SystemClock.Instance);
             if (SignalFishUnityWebRtc.IsSupported)
             {
                 driver = SignalFishUnityWebRtc.CreateDriver();
@@ -88,7 +94,6 @@ namespace SignalFish.Samples
                     )
                 )
             );
-            Admit(client.SendJoinRoom(new JoinRoomMessage(gameName, playerName, null)));
         }
 
         private void Update()
@@ -132,6 +137,10 @@ namespace SignalFish.Samples
         {
             switch (ev.Kind)
             {
+                case PollEventKind.Authenticated:
+                    // A join is admitted only after the server accepts the handshake.
+                    Admit(client!.SendJoinRoom(new JoinRoomMessage(gameName, playerName, null)));
+                    break;
                 case PollEventKind.RoomJoined:
                     Debug.Log($"[SignalFish] joined room {ev.Membership.RoomCode}; marking ready");
                     inRoom = true;
