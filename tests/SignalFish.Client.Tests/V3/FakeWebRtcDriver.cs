@@ -25,6 +25,9 @@ namespace SignalFish.Client.Tests.V3
 
         internal bool KeepOutputOnDisconnect { get; set; }
 
+        /// <summary>Gets the peers whose channel the fake reports closed on <see cref="Send"/>.</summary>
+        internal HashSet<Guid> ClosedPaths { get; } = new HashSet<Guid>();
+
         private readonly List<WebRtcDriverEvent> _outputs = new List<WebRtcDriverEvent>();
 
         public void SetIceServers(IReadOnlyList<IceServerInfo> servers)
@@ -53,10 +56,16 @@ namespace SignalFish.Client.Tests.V3
             );
         }
 
-        public void Send(Guid peer, ReadOnlyMemory<byte> data)
+        public bool Send(Guid peer, ReadOnlyMemory<byte> data)
         {
-            Sent.Add(data.ToArray());
             Calls.Add("Send(" + Name(peer) + ", " + data.Length + ")");
+            if (ClosedPaths.Contains(peer))
+            {
+                return false;
+            }
+
+            Sent.Add(data.ToArray());
+            return true;
         }
 
         public void Disconnect(Guid peer)

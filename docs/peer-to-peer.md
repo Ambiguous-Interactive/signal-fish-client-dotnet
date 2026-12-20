@@ -34,8 +34,11 @@ has a seam and a controller:
 - It restarts a handshake when a new plan changes the generation or the
   offerer role, and closes the connection to a player that left or that
   the plan removed.
-- It reports `TransportStatus` once when the first peer connects and once
-  when the last peer disconnects.
+- While this client is a player in the room, it reports `TransportStatus`
+  once when the first peer connects and once when the last peer
+  disconnects. When the client leaves the room or becomes a spectator, it
+  closes every peer without a final report: the server already ended the
+  player role.
 - When the client refuses a signal for now (a full send buffer or a
   pending room operation), it keeps the signal and sends it on a later
   poll, before any later driver output.
@@ -74,9 +77,9 @@ void Update()
 }
 ```
 
-To send, call `mesh.Send(peer, bytes)`. It returns `false` and sends
-nothing when the direct path to that peer is not open: send through the
-relay (`SendGameData` or `SendBinaryGameData`) instead. `mesh.Session`
+To send, call `mesh.Send(peer, bytes)`. It returns `false` when the direct
+path to that peer is not open: send through the relay (`SendGameData` or
+`SendBinaryGameData`) instead. `mesh.Session`
 is the session view the controller folds (`MeshSession`); do not fold
 the same events into a second `MeshSession`. Call `mesh.Shutdown()` when
 the session ends.
@@ -94,7 +97,7 @@ as the Rust SDK's `WebRtcDriver`:
 | `SetIceServers` | Use these STUN and TURN servers for later connections. |
 | `Connect(peer, generation, initiate)` | Start a connection. If `initiate` is `true`, create the offer and give it out as a `Signal` event. Otherwise wait for the remote offer. If the role changes inside one generation, the remote offer can still arrive: accept it or hold the local offer, but do not fail. |
 | `OnSignal` | Apply a remote offer, answer, or ICE candidate. |
-| `Send` | Send bytes on the peer's data channel (best effort). Copy the bytes if you keep them. |
+| `Send` | Send bytes on the peer's data channel (best effort). Return `false` when the channel is not open, also before its `Disconnected` event is polled. Copy the bytes if you keep them. |
 | `Disconnect` | Close the connection and discard its queued output. |
 | `TryPoll` | Give out the next output: `WebRtcDriverEvent.ForSignal`, `ForConnected`, `ForDisconnected`, or `ForData`, with the generation given to `Connect`. Every call must make progress. |
 

@@ -54,10 +54,14 @@ namespace SignalFish.Client.V3
 
         /// <summary>
         /// Sends application bytes to <paramref name="peer"/> on its data
-        /// channel (best effort). Copy <paramref name="data"/> if it is kept
-        /// after the call returns.
+        /// channel (best effort). Returns <see langword="false"/> when the
+        /// channel is not open, also when its
+        /// <see cref="WebRtcDriverEventKind.Disconnected"/> event is still
+        /// queued: the controller then tells the caller to use the server
+        /// relay. Copy <paramref name="data"/> if it is kept after the call
+        /// returns.
         /// </summary>
-        void Send(Guid peer, ReadOnlyMemory<byte> data);
+        bool Send(Guid peer, ReadOnlyMemory<byte> data);
 
         /// <summary>
         /// Closes the connection to <paramref name="peer"/> (the peer left, or

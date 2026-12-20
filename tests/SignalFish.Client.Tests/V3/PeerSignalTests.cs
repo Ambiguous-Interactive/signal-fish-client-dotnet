@@ -55,6 +55,8 @@ namespace SignalFish.Client.Tests.V3
         [TestCase("{\"offer\": \"a\"}")]
         [TestCase("{\"Renegotiate\": \"a\"}")]
         [TestCase("{\"Offer\": \"a\"")]
+        [TestCase("{\"Offer\": \"a\"} true")]
+        [TestCase("{\"Offer\": \"a\"}x")]
         public void OtherShapesAreRefused(string json)
         {
             Assert.That(

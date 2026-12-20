@@ -2,6 +2,7 @@ namespace SignalFish.Client.V3
 {
     using System;
     using System.Collections.Generic;
+    using System.Collections.ObjectModel;
     using SignalFish.Client.Core;
     using SignalFish.Client.Polling;
     using SignalFish.Client.Protocol;
@@ -75,14 +76,18 @@ namespace SignalFish.Client.V3
         /// <summary>Gets the session view the controller folds from the applied events.</summary>
         public MeshSession Session => _session;
 
-        /// <summary>Gets the peers whose direct data path is open, in connect order.</summary>
-        public IReadOnlyList<Guid> ConnectedPeers => _connected;
+        /// <summary>
+        /// Gets the peers whose direct data path the controller saw open, in
+        /// connect order (a read-only view).
+        /// </summary>
+        public IReadOnlyList<Guid> ConnectedPeers => _connectedView;
 
         private readonly IMeshSignaling _signaling;
         private readonly IWebRtcDriver _driver;
         private readonly MeshSession _session = new MeshSession();
         private readonly List<KnownPeer> _known = new List<KnownPeer>();
         private readonly List<Guid> _connected = new List<Guid>();
+        private readonly ReadOnlyCollection<Guid> _connectedView;
         private PendingSignal? _pendingSignal;
         private bool? _pendingStatus;
         private bool _shutDown;
@@ -94,6 +99,7 @@ namespace SignalFish.Client.V3
         {
             _signaling = signaling ?? throw new ArgumentNullException(nameof(signaling));
             _driver = driver ?? throw new ArgumentNullException(nameof(driver));
+            _connectedView = _connected.AsReadOnly();
         }
 
         /// <summary>
@@ -192,8 +198,10 @@ namespace SignalFish.Client.V3
 
         /// <summary>
         /// Sends bytes to <paramref name="peer"/> on the direct data path.
-        /// Returns <see langword="false"/>, and sends nothing, when that path
-        /// is not open: send through the server relay instead.
+        /// Returns <see langword="false"/> when that path is not open (the
+        /// controller has not seen it open, or the driver reports it closed
+        /// before its disconnect event is polled): send through the server
+        /// relay instead.
         /// </summary>
         public bool Send(Guid peer, ReadOnlyMemory<byte> data)
         {
@@ -202,8 +210,7 @@ namespace SignalFish.Client.V3
                 return false;
             }
 
-            _driver.Send(peer, data);
-            return true;
+            return _driver.Send(peer, data);
         }
 
         /// <summary>
@@ -251,7 +258,11 @@ namespace SignalFish.Client.V3
                 case PollEventKind.SpectatorJoined:
                 case PollEventKind.SpectatorLeft:
                     /*
-                        The room role is already gone, so a TransportStatus
+                        This client left the player role: it left the room,
+                        or its own spectator membership began or ended
+                        (another spectator is NewSpectatorJoined or
+                        SpectatorDisconnected, which change nothing here).
+                        The role is already gone, so a TransportStatus
                         report would be refused or stale: drop it and close
                         every peer without a new report.
                     */

@@ -63,8 +63,8 @@ namespace SignalFish.Client.V3
         /// <summary>
         /// Reads a relayed <c>signal</c> JSON value. Returns
         /// <see langword="false"/> for any other shape: not an object, not
-        /// exactly one member, an unknown kind, or a value that is not a
-        /// string.
+        /// exactly one member, an unknown kind, a value that is not a
+        /// string, or bytes after the object.
         /// </summary>
         public static bool TryParse(ReadOnlySpan<byte> json, out PeerSignal signal)
         {
@@ -104,6 +104,12 @@ namespace SignalFish.Client.V3
             }
 
             if (scanner.EndMember() != JsonMemberState.EndObject)
+            {
+                return false;
+            }
+
+            scanner.SkipWhitespace();
+            if (!scanner.IsEof)
             {
                 return false;
             }

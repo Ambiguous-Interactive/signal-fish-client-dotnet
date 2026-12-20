@@ -360,6 +360,63 @@ namespace SignalFish.Client.Tests.V3
         }
 
         [Test]
+        public void SendReportsAPathTheDriverClosedBehindAHeldSignal()
+        {
+            (MeshController mesh, FakeWebRtcDriver driver, FakeMeshSignaling signaling) = Build();
+            mesh.Apply(Plan(GenerationOne, (B, true)));
+            Connect(mesh, driver, B);
+            driver.Queue(WebRtcDriverEvent.ForSignal(B, GenerationOne, PeerSignal.Offer("sdp")));
+            driver.Queue(WebRtcDriverEvent.ForDisconnected(B, GenerationOne));
+            signaling.Refusal = AdmissionError.SendBufferFull;
+            Assert.That(
+                mesh.TryPoll(out MeshPeerEvent _),
+                Is.False,
+                "the held signal blocks the queue"
+            );
+
+            driver.ClosedPaths.Add(B);
+
+            Assert.That(mesh.IsConnected(B), Is.True, "the disconnect event is not polled yet");
+            Assert.That(mesh.Send(B, new byte[] { 1 }), Is.False, "the driver's state decides");
+            Assert.That(driver.Sent, Is.Empty);
+        }
+
+        [Test]
+        public void AnotherSpectatorLeavesTheMeshAlone()
+        {
+            (MeshController mesh, FakeWebRtcDriver driver, FakeMeshSignaling signaling) = Build();
+            mesh.Apply(Plan(GenerationOne, (B, true)));
+            Connect(mesh, driver, B);
+            driver.Calls.Clear();
+
+            mesh.Apply(
+                PollEvent.FromNewSpectator(
+                    new NewSpectatorJoinedMessage(
+                        new SpectatorInfo(D, "Watcher", null),
+                        Array.Empty<SpectatorInfo>(),
+                        "joined"
+                    ),
+                    ReadOnlyMemory<byte>.Empty
+                )
+            );
+
+            Assert.That(driver.Calls, Is.Empty);
+            Assert.That(mesh.IsConnected(B), Is.True);
+            Assert.That(signaling.Statuses, Is.EqualTo(Expected(true)));
+        }
+
+        [Test]
+        public void ConnectedPeersCannotChangeTheControllerState()
+        {
+            (MeshController mesh, FakeWebRtcDriver driver, FakeMeshSignaling _) = Build();
+            mesh.Apply(Plan(GenerationOne, (B, true)));
+            Connect(mesh, driver, B);
+
+            Assert.That(mesh.ConnectedPeers, Is.Not.InstanceOf<List<Guid>>());
+            Assert.That(mesh.ConnectedPeers, Is.EqualTo(Expected(B)));
+        }
+
+        [Test]
         public void ADisconnectClearsTheDataPlaneAndTheHeldSignal()
         {
             (MeshController mesh, FakeWebRtcDriver driver, FakeMeshSignaling signaling) = Build();
