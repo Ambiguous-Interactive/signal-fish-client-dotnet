@@ -3,7 +3,7 @@
     Packs every Unity UPM package in the fleet into release tarballs.
 
 .DESCRIPTION
-    Issue #106: a v* release ships all nine UPM packages (the core SDK
+    Issue #106: a v* release ships all ten UPM packages (the core SDK
     package plus the engine adapters) as .tgz tarballs attached to the
     GitHub Release next to the NuGet packages, so Unity projects can
     install any package without a UPM registry. The core package is

@@ -1,0 +1,14 @@
+{
+    "name": "SignalFish.Adapters.WebRtc.Editor",
+    "rootNamespace": "SignalFish.Client.Adapters.WebRtc.Editor",
+    "references": [],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

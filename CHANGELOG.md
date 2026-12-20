@@ -15,8 +15,22 @@ changes (CI, tests, tooling, docs) are not listed.
   restarts or closes handshakes when the plan changes, and reports
   `TransportStatus`. Both clients implement the new `IMeshSignaling`.
   `PeerSignal` reads and writes the `{"Offer"|"Answer"|"IceCandidate"}`
-  signal shape. The core gets no new dependency, and no driver ships
-  yet; see the Peer-to-Peer Data page.
+  signal shape. The core gets no new dependency; see the Peer-to-Peer
+  Data page.
+- `RtcSessionDriver`, an `IWebRtcDriver` for WebRTC stacks with the
+  browser API, through a small port (`IRtcSessionFactory`,
+  `IRtcSession`, `IRtcDataChannel`). It runs the offer and answer steps,
+  holds ICE candidates until each description is set, opens a
+  `reliable` and an `unreliable` data channel per peer (the layout of
+  the other Signal Fish SDKs), keeps the offerer's channel when both
+  sides open one at once, and reports a peer disconnected after a
+  connect timeout (10 seconds). `IceCandidateInit` reads and writes the
+  candidate JSON.
+- The Unity package `com.ambiguous-interactive.signalfish.webrtc`
+  connects `RtcSessionDriver` to `com.unity.webrtc` 3.0 (Unity 6). On
+  WebGL, where `com.unity.webrtc` does not build,
+  `SignalFishUnityWebRtc.IsSupported` is `false`. IL2CPP, iOS, and
+  Android are not verified yet (see the Unity validation runbook).
 - `ProtocolInfoMessage` surfaces the server 0.10.0 advertisement fields
   `ImplementationVersion` and `GameDataLimits`: a session can pin the
   exact server release it was tested against (disclosed behind

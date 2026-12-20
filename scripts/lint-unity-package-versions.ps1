@@ -3,7 +3,7 @@
     Enforces release version coupling across the Unity UPM package fleet.
 
 .DESCRIPTION
-    PLAN.md M9.5: the nine UPM packages (the core SDK package plus the
+    PLAN.md M9.5: the ten UPM packages (the core SDK package plus the
     adapter packages) release as one unit from this repository, so their
     versions must move in lockstep with the tagged `SignalFish.Client`
     release. A tag that bumps the .NET package while the UPM manifests
